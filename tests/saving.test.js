@@ -13,7 +13,8 @@ export function projectNamesDontCollide() {
 }
 
 export function newerAutosaveIsOffered() {
-  const auto = { model: 'a.glb', saved: '2026-10-20T19:00:00Z', clips: [{ data: {} }] };
+  const auto = { model: 'a.glb', saved: '2026-10-20T19:00:00Z', clips: [{ data: { layers: [{ tracks: { Hips: {} } }] } }] };
+  assert(!worthRestoring({ ...auto, clips: [{ data: { layers: [{ tracks: {} }], events: [] } }] }, 'a.glb'), 'only the empty starter clip');
   assert(worthRestoring(auto, 'a.glb', { saved: '2026-10-20T05:00:00Z' }), 'newer than the project');
   assert(!worthRestoring(auto, 'a.glb', { saved: '2026-10-21T05:00:00Z' }), 'older than the project');
   assert(worthRestoring(auto, 'a.glb'), 'character opened on its own');

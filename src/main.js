@@ -314,6 +314,7 @@ register(
   { id: 'tools.retarget', label: 'Retarget from another character…', category: 'Tools', enabled: hasModel, run: () => D.retargetDialog() },
   { id: 'tools.moveMaker', label: 'Move Maker (add & adjust moves)…', category: 'Tools', keys: ['Ctrl+Shift+M'], enabled: hasModel, run: () => moveMaker.open() },
   { id: 'tools.moveMakerClip', label: 'Adjust current clip in Move Maker…', category: 'Tools', enabled: hasClip, run: () => moveMaker.open({ fromClip: true }) },
+  { id: 'tools.autoSkeleton', label: 'Auto skeleton (one click)', category: 'Tools', enabled: () => hasModel() && !rigBuilder.active, run: () => rigBuilder.auto() },
   { id: 'tools.buildSkeleton', label: 'Build / edit skeleton (move joints)…', category: 'Tools', enabled: () => hasModel() && !rigBuilder.active, run: () => rigBuilder.open() },
   { id: 'tools.props', label: 'Weapons (hold, aim, fire)', category: 'Tools', keys: ['Ctrl+Shift+W'], enabled: hasModel, checked: () => weaponTool.active, run: () => weaponTool.toggle() },
   { id: 'tools.addSockets', label: 'Add weapon sockets', category: 'Tools', enabled: () => hasModel() && app.rig.humanoid && !['Weapon_R', 'Weapon_L', 'Weapon_Back'].every((n) => app.rig.byName.has(n)), run: () => addWeaponSockets() },
@@ -508,13 +509,13 @@ async function meshPartsDialog() {
 // Menubar
 // =============================================================================
 const MENUS = [
-  ['File', ['file.open', 'file.openFile', 'file.openProject', 'sep', 'file.save', 'file.saveAs', 'sep', 'file.import', 'tools.retarget', 'tools.buildSkeleton', 'file.saveRigged', 'sep', 'file.export', 'file.exportCurrent', 'file.exportClipJson', 'file.showExports', 'sep', 'app.settings']],
+  ['File', ['file.open', 'file.openFile', 'file.openProject', 'sep', 'file.save', 'file.saveAs', 'sep', 'file.import', 'tools.retarget', 'tools.autoSkeleton', 'tools.buildSkeleton', 'file.saveRigged', 'sep', 'file.export', 'file.exportCurrent', 'file.exportClipJson', 'file.showExports', 'sep', 'app.settings']],
   ['Edit', ['edit.undo', 'edit.redo', 'sep', 'edit.copy', 'edit.paste', 'edit.pasteMirror', 'edit.delete', 'sep', 'keys.selectAll', 'keys.selectRange', 'keys.selectSelectedBones', 'range.fromKeys', 'range.clear']],
   ['Clip', ['clip.new', 'clip.duplicate', 'clip.rename', 'clip.delete', 'clip.revert', 'sep', 'clip.toggleLoop', 'clip.addEvent', 'sep', 'tools.speed', 'clip.reverse', 'tools.trim', 'tools.cutRange', 'tools.hold', 'sep', 'clip.mirrorCopy', 'clip.reverseCopy']],
   ['Key', ['key.selected', 'key.all', 'key.deleteAtTime', 'sep', 'keys.interp.smooth', 'keys.interp.linear', 'keys.interp.ease', 'keys.interp.step', 'sep', 'view.autoKey']],
   ['Pose', ['pose.reset', 'pose.copy', 'pose.paste', 'pose.pasteMirror', 'pose.mirrorToOther', 'pose.flip', 'pose.save', 'sep', 'select.parent', 'select.child', 'select.mirror', 'bone.nickname', 'sep', ...GROUPS.filter((g) => g.id !== 'attach').map((g) => `select.${g.id}`)]],
   ['Layers', ['layer.addAdditive', 'layer.addOverride', 'layer.rename', 'layer.duplicate', 'layer.mask', 'layer.up', 'layer.down', 'layer.bake', 'layer.delete']],
-  ['Tools', ['tools.moveMaker', 'tools.moveMakerClip', 'sep', ...OPS.map((o) => `op.${o.id}`), 'sep', 'tools.layerClip', 'tools.concat', 'tools.sequence', 'tools.blend', 'tools.keyPoses', 'tools.retarget', 'sep', 'tools.buildSkeleton', 'tools.addSockets', 'tools.props']],
+  ['Tools', ['tools.moveMaker', 'tools.moveMakerClip', 'sep', ...OPS.map((o) => `op.${o.id}`), 'sep', 'tools.layerClip', 'tools.concat', 'tools.sequence', 'tools.blend', 'tools.keyPoses', 'tools.retarget', 'sep', 'tools.autoSkeleton', 'tools.buildSkeleton', 'tools.addSockets', 'tools.props']],
   ['View', ['tool.select', 'tool.rotate', 'tool.move', 'tool.ik', 'tool.space', 'view.lockFeet', 'sep', 'view.onion', 'view.trail', 'view.ghostOriginal', 'view.weights', 'sep', 'view.allBones', 'view.skeleton', 'view.joints', 'view.mesh', 'view.parts', 'sep', 'view.front', 'view.side', 'view.back', 'view.top', 'view.persp', 'view.frame', 'sep', 'bottom.dope', 'bottom.graph', 'timeline.fit', 'play.loop']],
   ['Help', ['help.guide', 'help.shortcuts', 'help.palette', 'sep', 'help.about']],
 ];

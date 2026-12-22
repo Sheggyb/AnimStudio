@@ -54,7 +54,7 @@ Each source has its own terms: Mixamo animations can be used in your games, but 
 ## From a new character to game animations (the short version)
 
 1. **Open the character:** drop the `.glb` (e.g. from Meshy) on the start screen.
-2. **Give it a skeleton:** Tools › Build skeleton → check the pink reference fits → **Build skeleton**. It's saved as `models/<name>_rigged.glb`; open that file from now on.
+2. **Give it a skeleton:** press **Auto skeleton** (shown when the character opens, also in Tools and on the Rig tab). It's saved as `models/<name>_rigged.glb`; open that file from now on.
 3. **Check the skin:** click **Weights**, then click the Head bone. The whole head (helmet, hair, bandana) should be red. Click the arms and legs too.
 4. **Add moves:** **✦ Moves** → pick one (walk, sword attack, jump…) → **2 · Adjust** (for big-headed characters set *Keep head level* to 80–100%) → **Add as new clip**. *Plant feet* (on) keeps the feet from sliding on your character's legs.
 5. **Make it yours:** pose any frame. Your changes land on the *My edits* layer above the original motion.
@@ -188,7 +188,7 @@ Everything can be undone (Ctrl+Z). **Ghost** (G) overlays the original clip so y
 
 ## Give any model a skeleton (place the joints)
 
-Use this for models that have no skeleton or whose bones aren't recognised (the Rig tab says "Partial"). Open it from **Tools › Build skeleton**, the Rig tab button, or the prompt shown when such a model loads.
+Use this for models that have no skeleton or whose bones aren't recognised (the Rig tab says "Partial"). Open it from **Tools › Build skeleton**, the Rig tab button, or let **Auto skeleton** (the prompt shown when such a model loads) do all of the steps below in one click.
 
 1. **Auto-fit** finds the joints for you: the hips, chest, neck, head top, shoulders, elbows, wrists, hand tips, hip joints, knees, ankles and toes. It reads the body's outline, so bandana tails, capes, weapons and big chibi heads don't fool it, and it works with arms in a T-pose, an A-pose or hanging down. With **Fingers** ticked (on when the mesh has separate fingers) it also finds the base and tip of every finger and the thumb. On mitten hands it spreads them evenly over the hand.
 2. Check the dots in **Front**, **Side** and **Hand** view. **See through** (on by default) shows the dots inside the body.
@@ -410,12 +410,12 @@ The design has four parts:
 - **Copy-on-write clips:** every edit clones the touched clip, so undo and redo are just swaps of array references, and live previews are throwaway clones.
 - **No build step:** native ES modules plus an import map for three.js.
 - **One command registry:** menus, the palette, shortcuts, and buttons all run the same commands.
-- **The core can be tested headlessly:** `npm test` (65 tests) covers rig labeling (by bone names and by skeleton shape), auto-fitting joints and building skeletons with fingers, IK, layered keying, every modifier, retargeting (incl. travel on rigs with and without a root), gait generation, foot contacts and planting, footstep events, root motion, sequences, finding loops, BVH import, engine export, building animation packs, weapon sockets, video-capture conversion, cycle averaging, keep-head-level, serialization and the MCP protocol. Tests that need no downloads use a character rigged by AnimStudio itself and generated motion. The rest need real animation data and are reported as *skipped* until you add the Quaternius *Universal Animation Library* packs as `animations/Quaternius Pack 1.glb` and `Quaternius Pack 2.glb` (see `tests/helpers.js`).
+- **The core can be tested headlessly:** `npm test` (71 tests) covers rig labeling (by bone names and by skeleton shape), auto-fitting joints and building skeletons with fingers, IK, layered keying, every modifier, retargeting (incl. travel on rigs with and without a root), gait generation, foot contacts and planting, footstep events, root motion, sequences, finding loops, BVH import, engine export, building animation packs, weapon sockets, video-capture conversion, cycle averaging, keep-head-level, serialization and the MCP protocol. Tests that need no downloads use a character rigged by AnimStudio itself and generated motion. The rest need real animation data and are reported as *skipped* until you add the Quaternius *Universal Animation Library* packs as `animations/Quaternius Pack 1.glb` and `Quaternius Pack 2.glb` (see `tests/helpers.js`).
 
 ## Known limits
 
 - Retargeting handles different skeletons well, but very different proportions (a chibi vs a tall human) can need small fixes, which the *My edits* layer is ideal for.
 - glTF has no standard for animation events, so they live in `extras` and in the sidecar JSON.
 - There is no FBX export. For FBX, import the GLB into Blender and export from there.
-- The skeleton builder makes upright humanoids (two arms, two legs, one head); fingers, tails and wings aren't built.
+- The skeleton builder makes upright humanoids (two arms, two legs, one head, optional fingers); tails and wings aren't built.
 - Motion from video is parked (the code is kept, the button is hidden). It needs MediaPipe Tasks Vision in `vendor/mediapipe/`, which is not in the repository.

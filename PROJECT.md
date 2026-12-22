@@ -25,7 +25,7 @@ For the full user guide, see [README.md](README.md); for what changed recently, 
 | 2 | Double-click **`start.bat`** (macOS/Linux: `npm install`, then `npm start`). The browser opens; keep the console window open |
 | 3 | Drop your character `.glb` on the start screen (or pick it under *My characters*) |
 | 3b | Start page › **＋ Add animations**: Mixamo `.fbx` downloads or `.glb` packs (see README) |
-| 4 | No skeleton? **Tools › Build skeleton**. Rigged files are saved to `models/<name>_rigged.glb` |
+| 4 | No skeleton? **Auto skeleton** (one click), or **Tools › Build / edit skeleton** to place joints yourself. Rigged files are saved to `models/<name>_rigged.glb` |
 | 5 | **✦ Moves** → pick a move → *Adjust* → **Add as new clip** → pose on *My edits* |
 | 6 | **Save** (Ctrl+S) and **Export GLB** (Ctrl+E) |
 

@@ -54,6 +54,50 @@ export function autoFitFindsTheJoints() {
   }
 }
 
+/**
+ * A capsule figure with known joints, 1.8 m tall: arm = degrees below horizontal, head = head size.
+ * Returns { scene, joints }.
+ */
+function capsules({ arm = 45, head = 1, waist = 0.11 } = {}) {
+  const scene = new THREE.Group();
+  const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
+  const limb = (a, b, r) => {
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, a.distanceTo(b), 6, 14, 30), new THREE.MeshBasicMaterial());
+    m.position.copy(a).lerp(b, 0.5);
+    m.quaternion.setFromUnitVectors(V(0, 1), b.clone().sub(a).normalize());
+    scene.add(m);
+  };
+  const J = { pelvis: V(0, 0.97), neck: V(0, 1.47) };
+  limb(V(0, 0.95), V(0, 1.32), waist); // belly to chest
+  limb(V(-0.11, 1.38), V(0.11, 1.38), 0.075); // shoulder girdle
+  limb(V(0, 1.4), V(0, 1.6), 0.05); // neck
+  limb(V(0, 1.53 + 0.11 * head), V(0, 1.56 + 0.13 * head), 0.1 * head);
+  const d = (arm * Math.PI) / 180;
+  for (const [s, x] of [['L', 1], ['R', -1]]) {
+    const dir = V(x * Math.cos(d), -Math.sin(d));
+    const sh = V(x * 0.185, 1.4);
+    const at = (l) => sh.clone().addScaledVector(dir, l);
+    Object.assign(J, { [`shoulder.${s}`]: sh, [`elbow.${s}`]: at(0.27), [`wrist.${s}`]: at(0.52), [`handTip.${s}`]: at(0.7) });
+    Object.assign(J, { [`hip.${s}`]: V(x * 0.09, 0.93), [`knee.${s}`]: V(x * 0.1, 0.5), [`ankle.${s}`]: V(x * 0.1, 0.1) });
+    limb(sh, at(0.27), 0.048);
+    limb(at(0.27), at(0.5), 0.038);
+    limb(at(0.56), at(0.66), 0.045);
+    limb(V(x * 0.1, 0.84), V(x * 0.1, 0.12), 0.065);
+    limb(V(x * 0.1, 0.04, -0.03), V(x * 0.1, 0.04, 0.13), 0.04);
+  }
+  scene.updateMatrixWorld(true);
+  return { scene, joints: J };
+}
+
+/** Whatever the arms do and however big the head is, no joint is far off. */
+export function autoFitWorksInEveryPose() {
+  for (const o of [{ arm: 0 }, { arm: 30 }, { arm: 60 }, { arm: 80 }, { arm: 89 }, { arm: 0, head: 2.4 }, { arm: 55, head: 2.4 }, { arm: 85, head: 2.4 }, { arm: 45, waist: 0.15 }]) {
+    const { scene, joints } = capsules(o);
+    const { markers: m } = autoFind(scene);
+    for (const [k, want] of Object.entries(joints)) near(m[k], want, 0.09, `${JSON.stringify(o)}: ${k}`);
+  }
+}
+
 /** Finger markers spread over the hand of the helpers' T-pose markers. */
 function withFingers(m) {
   const out = { ...m };

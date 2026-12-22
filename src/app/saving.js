@@ -27,7 +27,9 @@ export const replacesOther = (name, projects, openName = null) => (openName == n
 export function worthRestoring(auto, modelName, project = null) {
   if (!auto || auto.none || auto.model !== modelName) return false;
   if (project) return new Date(auto.saved) > new Date(project.saved || 0);
-  return (auto.clips || []).some((c) => c.data) || (auto.poses || []).length > 0;
+  // The empty starter clip every new character gets is not work.
+  const made = (c) => c.data && (c.data.layers?.length > 1 || c.data.layers?.some((l) => Object.keys(l.tracks || {}).length) || c.data.events?.length);
+  return (auto.clips || []).some(made) || (auto.poses || []).length > 0 || (auto.props || []).length > 0;
 }
 
 /**

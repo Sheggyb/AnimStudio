@@ -71,12 +71,12 @@ export async function openModel(source, name, { project = null, skipConfirm = fa
     if (model.synthetic)
       toast(`${name} has no skeleton. Parts can be animated as-is — or build a full body skeleton to make it walk.`, '', {
         ms: 15000,
-        action: { label: 'Build skeleton…', run: () => import('./commands.js').then((c) => c.run('tools.buildSkeleton')) },
+        action: { label: 'Auto skeleton', run: () => import('./commands.js').then((c) => c.run('tools.autoSkeleton')) },
       });
     else if (!rig.humanoid)
       toast(`${name}: arms/legs not recognised. Build a skeleton from joint markers to retarget walks and runs.`, '', {
         ms: 12000,
-        action: { label: 'Build skeleton…', run: () => import('./commands.js').then((c) => c.run('tools.buildSkeleton')) },
+        action: { label: 'Auto skeleton', run: () => import('./commands.js').then((c) => c.run('tools.autoSkeleton')) },
       });
     else toast(`${name}: ${rig.bones.length} bones, ${clips.length - (starter ? 1 : 0)} clips${rig.humanoid ? ' · anatomy detected' : ''}`, 'ok');
     if (starter) toast('No animations in this file — “Animation 1” is ready: pick a joint, pose it, move the playhead, pose again.', '', { ms: 9000 });

@@ -2,15 +2,17 @@
 //
 // The front silhouette is drawn into a grid; a distance field says how thick the body is at
 // every cell, and the geodesic distance from the middle of the torso finds the ends of the
-// limbs (head top, hands, feet). Each limb's centre line is the path back to the torso along the
-// ridge of the distance field: the shoulder is where that line enters the thick torso, the wrist
-// the narrowing before the hand, the neck the narrowest row under the head. Depth comes from the
-// mesh itself (joints sit in the middle of the body). Arms that touch the body in the
-// silhouette fall back to slicing the mesh.
+// limbs (hands). The crotch (the gap between the legs) and the neck (the row most narrowed in
+// between body and head) show in every outline, and between them the hips, chest and shoulders of
+// upright characters sit at much the same fractions, also with big chibi heads or short legs. An
+// arm's centre line, along the ridge of the distance field, gives the elbow, the wrist (the
+// narrowing before the hand) and the height of a shoulder held out. Depth comes from the mesh
+// itself (joints sit in the middle of the body). Arms against the body run straight from the
+// shoulder to the finger tips beside the leg.
 import * as THREE from 'three';
 
 /** Vertices and triangles of every visible mesh, in model space, as displayed (skinning applied). */
-export function collectMesh(root, maxVerts = 200000) {
+export function collectMesh(root, maxVerts = 2000000) {
   root.updateMatrixWorld(true);
   const inv = root.matrixWorld.clone().invert();
   const meshes = [];
@@ -40,6 +42,8 @@ export function collectMesh(root, maxVerts = 200000) {
   }
   return { pos: Float32Array.from(pos), tris: Uint32Array.from(tris) };
 }
+
+const ROWS = 260; // silhouette rows over the character's height
 
 /** A 2D occupancy grid of the mesh seen along one axis ('z': front view x/y, 'x': side view z/y). */
 function silhouette(mesh, box, cell, along = 'z') {
@@ -83,7 +87,9 @@ function silhouette(mesh, box, cell, along = 'z') {
         }
     }
   } else for (let i = 0; i < pos.length / 3; i++) for (const [dx, dy] of [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]]) mark(gx(i) + dx, gy(i) + dy);
-  // close pin holes (dilate, then erode)
+  // The triangles fill the outline exactly; closing gaps here would glue an arm to the body beside it.
+  if (tris.length) return { occ, W, H, x0, y0, cell, ax };
+  // points only: close pin holes (dilate, then erode)
   const morph = (src, keep) => {
     const out = new Uint8Array(W * H);
     for (let y = 1; y < H - 1; y++)
@@ -264,13 +270,69 @@ export function autoFind(root, { fingers = true, symmetric = true } = {}) {
   };
 
   // --- front silhouette, thickness and geodesic distance from the torso
-  const cell = H / 200;
+  const cell = H / ROWS;
   const S = silhouette(mesh, box, cell, 'z');
   const D = distanceField(S);
   const toCell = (x, y) => Math.floor((y - S.y0) / cell) * S.W + Math.floor((x - S.x0) / cell);
   const fromCell = (i) => new THREE.Vector3(S.x0 + ((i % S.W) + 0.5) * cell, S.y0 + (((i / S.W) | 0) + 0.5) * cell, 0);
+  /** Filled stretches [from, to] of the silhouette row at height y, left to right. */
+  const runs = (y) => {
+    const row = Math.floor((y - S.y0) / cell);
+    const out = [];
+    if (row < 0 || row >= S.H) return out;
+    for (let x = 0, from = -1; x <= S.W; x++) {
+      const on = x < S.W && S.occ[row * S.W + x];
+      if (on && from < 0) from = x;
+      if (!on && from >= 0) out.push([S.x0 + from * cell, S.x0 + x * cell]), (from = -1);
+    }
+    return out;
+  };
+  /** The stretch of a row that crosses the centre line (null when there is none). */
+  const middle = (y) => runs(y).find(([a, b]) => a <= cx && b >= cx) || null;
+  const width = (y) => {
+    const r = middle(y);
+    return r ? r[1] - r[0] : 0;
+  };
+
+  // --- crotch: the highest row with a gap on the centre line and a leg on each side of it
+  let crotch = 0;
+  for (let y = at(0.05); y <= at(0.62); y += cell) {
+    const rs = runs(y);
+    if (rs.some(([a, b]) => a <= cx + 0.004 * H && b >= cx - 0.004 * H)) continue;
+    if (rs.some(([a, b]) => b < cx && b > cx - 0.2 * H) && rs.some(([a]) => a > cx && a < cx + 0.2 * H)) crotch = (y - g) / H;
+  }
+  if (crotch < 0.12) crotch = 0.45; // a skirt or robe
+  const topY = box.max.y - 0.01 * H;
+
+  // --- neck: the row most narrowed in between the body below it and the head above it. Looking
+  // for a waist between two wide parts (not just the narrowest row) works for big heads and helmets.
+  let neckPt = null;
+  {
+    const body = box.max.y - at(crotch);
+    const rows = [];
+    for (let y = at(crotch) + 0.25 * body; y <= topY; y += cell) rows.push({ y, w: width(y) });
+    const above = [];
+    for (let i = rows.length - 1, w = 0; i >= 0; i--) above[i] = w = Math.max(w, rows[i].w);
+    let below = 0;
+    const narrow = [];
+    rows.forEach((q, i) => {
+      below = Math.max(below, q.w);
+      if (!q.w || q.y < at(crotch) + 0.36 * body || q.y > at(crotch) + 0.88 * body) return;
+      const score = q.w / Math.min(above[i], below);
+      if (score < 0.93) narrow.push({ x: cx, y: q.y, w: q.w, half: q.w / 2 + 2 * cell, score });
+    });
+    const best = (list) => list.reduce((a, q) => (!a || q.score < a.score ? q : a), null);
+    neckPt = best(narrow);
+    // Lowered arms can merge with the chest and make the waist look like a neck. A waist is low on the
+    // body and has an arm on each side; then the neck is the clearest narrowing higher up.
+    const beside = neckPt ? runs(neckPt.y) : [];
+    if (neckPt?.y < at(crotch) + 0.48 * body && beside.some((r) => r[1] < cx - neckPt.w / 2) && beside.some((r) => r[0] > cx + neckPt.w / 2)) neckPt = best(narrow.filter((q) => q.y > neckPt.y + 0.15 * body && q.score < 0.8)) || neckPt;
+  }
+  const bodyTop = neckPt ? neckPt.y : at(crotch) + 0.66 * (box.max.y - at(crotch));
+
+  // The middle of the torso: its thickest point between the crotch and the neck.
   let seed = -1;
-  for (let y = at(0.5); y <= at(0.7); y += cell)
+  for (let y = at(crotch) + 0.3 * (bodyTop - at(crotch)); y <= at(crotch) + 0.75 * (bodyTop - at(crotch)); y += cell)
     for (let x = cx - 0.08 * H; x <= cx + 0.08 * H; x += cell) {
       const i = toCell(x, y);
       if (S.occ[i] && (seed < 0 || D[i] > D[seed])) seed = i;
@@ -286,7 +348,7 @@ export function autoFind(root, { fingers = true, symmetric = true } = {}) {
   // Ends of the limbs: local maxima of the geodesic distance.
   const ends = [];
   if (geo) {
-    const R = Math.max(3, Math.round(0.04 * 200));
+    const R = Math.max(3, Math.round(0.04 * ROWS));
     for (let i = 0; i < S.W * S.H; i++) {
       if (!S.occ[i] || !Number.isFinite(geo.dist[i])) continue;
       const x = i % S.W,
@@ -303,147 +365,166 @@ export function autoFind(root, { fingers = true, symmetric = true } = {}) {
             break;
           }
         }
-      if (top && geo.dist[i] > 0.15 * 200) ends.push({ i, p: fromCell(i), d: geo.dist[i] });
+      if (top && geo.dist[i] > 0.15 * ROWS) ends.push({ i, p: fromCell(i), d: geo.dist[i] });
     }
     ends.sort((a, b) => b.d - a.d);
   }
   const m = {};
 
-  // --- legs: the crotch is the highest height where left and right are apart
-  let crotch = 0.45;
-  for (let f = 0.12; f <= 0.62; f += 0.01) {
-    const s = slice(f, 0.006);
-    if (s.length < 6) continue;
-    const gap = 0.012 * H;
-    const left = s.filter((p) => p.x > cx + gap).length;
-    const right = s.filter((p) => p.x < cx - gap).length;
-    const mid = s.filter((p) => Math.abs(p.x - cx) <= gap).length;
-    if (left > 2 && right > 2 && mid === 0) crotch = f;
-  }
-  const sideOf = (s, sgn) => s.filter((p) => (p.x - cx) * sgn > 0.01 * H);
-  const centerOf = (arr, fb) => (arr.length ? new THREE.Vector3(mean(arr.map((p) => p.x)), mean(arr.map((p) => p.y)), mean(arr.map((p) => p.z))) : fb);
-  const legCenter = (f, sgn) => centerOf(sideOf(slice(f, 0.012), sgn), new THREE.Vector3(cx + sgn * 0.08 * H, at(f), depthAt(cx, at(f))));
-  const hipF = Math.min(0.62, crotch + 0.04);
-  m.pelvis = new THREE.Vector3(cx, at(hipF + 0.01), depthAt(cx, at(hipF + 0.01)));
+  // --- hips and legs. Between the crotch and the narrowest row of the neck, the joints of upright
+  // characters sit at much the same fractions, whatever the pose, the leg length or the head size.
+  const up = (f) => at(crotch) + f * (bodyTop - at(crotch));
+  m.pelvis = new THREE.Vector3(cx, up(0.2), depthAt(cx, up(0.2)));
+  const legH = crotch * H;
+  /** The middle of one leg at height y: { x, half } from the silhouette. */
+  const legAt = (y, sgn) => {
+    let best = null;
+    for (const [a, b] of runs(y)) {
+      const lo = Math.max(0, sgn > 0 ? a - cx : cx - b),
+        hi = sgn > 0 ? b - cx : cx - a;
+      if (hi > 0.01 * H && (!best || lo < best.lo)) best = { lo, hi };
+    }
+    return best && { x: cx + (sgn * (best.lo + best.hi)) / 2, half: (best.hi - best.lo) / 2 };
+  };
   for (const [s, sgn] of [['L', leftSgn], ['R', -leftSgn]]) {
-    const hip = legCenter(crotch - 0.04, sgn);
-    m[`hip.${s}`] = new THREE.Vector3(hip.x, at(hipF), m.pelvis.z);
+    const legX = (f) => legAt(g + f * legH, sgn)?.x ?? cx + sgn * 0.08 * H;
+    const thigh = legX(0.86);
+    const hipY = up(0.15);
+    // Spread legs: the thigh's line goes on inwards up to the hip joint, which sits a little inside it.
+    const slope = (thigh - legX(0.55)) / (0.31 * legH);
+    const hipX = (thigh - cx + Math.max(-1, Math.min(1, slope)) * (hipY - (g + 0.86 * legH))) * sgn;
+    m[`hip.${s}`] = new THREE.Vector3(cx + sgn * Math.max(0.035 * H, hipX * 0.9), hipY, m.pelvis.z);
     // Ankle: where the leg stops being a leg and becomes a foot (the front-back extent grows).
-    const legPts = (f0, f1) => sideOf(pts.filter((p) => p.y >= at(f0) && p.y <= at(f1)), sgn).filter((p) => Math.abs(p.x - hip.x) < 0.09 * H);
+    const ax = legX(0.17);
+    const legPts = (y0, y1) => pts.filter((p) => p.y >= y0 && p.y <= y1 && (p.x - cx) * sgn > 0 && Math.abs(p.x - ax) < 0.09 * H);
     const extent = (arr) => (arr.length > 4 ? Math.max(...arr.map((p) => p.z)) - Math.min(...arr.map((p) => p.z)) : 0);
-    const shin = extent(legPts(0.16, 0.22)) || 0.06 * H;
-    let ankleF = 0.045;
-    for (let f = 0.02; f <= 0.14; f += 0.005) {
-      if (extent(legPts(f - 0.004, f + 0.004)) < shin * 1.35) {
-        ankleF = Math.max(0.03, f - 0.005);
+    const shin = extent(legPts(g + 0.36 * legH, g + 0.48 * legH)) || 0.06 * H;
+    let ankleY = 0.1 * legH;
+    for (let y = 0.04 * legH; y <= 0.3 * legH; y += 0.01 * legH) {
+      const e = extent(legPts(g + y - 0.004 * H, g + y + 0.004 * H));
+      if (e && e < shin * 1.35) {
+        ankleY = y;
         break;
       }
     }
-    const ankle = legCenter(ankleF + 0.01, sgn);
-    m[`ankle.${s}`] = new THREE.Vector3(ankle.x, at(ankleF), depthAt(ankle.x, at(ankleF + 0.01), 0.025 * H, ankle.z));
-    const kneeY = (m[`hip.${s}`].y + m[`ankle.${s}`].y) / 2 + 0.01 * H;
-    const knee = centerOf(sideOf(pts.filter((p) => Math.abs(p.y - kneeY) < 0.012 * H), sgn), new THREE.Vector3(hip.x, kneeY, m.pelvis.z));
-    m[`knee.${s}`] = new THREE.Vector3(knee.x, kneeY, depthAt(knee.x, kneeY, 0.02 * H, knee.z));
-    const foot = sideOf(pts.filter((p) => p.y <= at(0.04)), sgn).map((p) => p.z).sort((a, b) => a - b);
+    ankleY = g + Math.max(0.12 * legH, Math.min(0.2 * legH, ankleY));
+    const shinZ = depthAt(legX(0.3), g + 0.3 * legH, 0.02 * H, m.pelvis.z);
+    m[`ankle.${s}`] = new THREE.Vector3(legX((ankleY - g) / legH), ankleY, shinZ);
+    const kneeY = (hipY + ankleY) / 2;
+    const kneeX = legX((kneeY - g) / legH);
+    m[`knee.${s}`] = new THREE.Vector3(kneeX, kneeY, depthAt(kneeX, kneeY, 0.02 * H, shinZ));
+    const foot = legPts(g, g + 0.09 * legH).map((p) => p.z).sort((a, b) => a - b);
     const tipZ = foot.length ? (facing > 0 ? foot[Math.floor(foot.length * 0.97)] : foot[Math.floor(foot.length * 0.03)]) : NaN;
-    const az = m[`ankle.${s}`].z;
-    m[`toe.${s}`] = new THREE.Vector3(m[`ankle.${s}`].x, at(0.015), Number.isFinite(tipZ) ? az + (tipZ - az) * 0.7 : az + facing * 0.06 * H);
+    m[`toe.${s}`] = new THREE.Vector3(legX(0.04), at(0.015), Number.isFinite(tipZ) ? shinZ + (tipZ - shinZ) * 0.7 : shinZ + facing * 0.06 * H);
   }
 
   // --- head top: the end of the limbs nearest the centre line, high up
   const headEnd = ends.find((e) => Math.abs(e.p.x - cx) < 0.12 * H && e.p.y > at(0.7));
-  const topY = box.max.y - 0.01 * H;
-  // Width of the silhouette row through the centre line at height y.
-  const width = (y) => {
-    const row = Math.floor((y - S.y0) / cell);
-    if (row < 0 || row >= S.H) return 0;
-    const x = Math.floor((cx - S.x0) / cell);
-    if (!S.occ[row * S.W + x]) return 0;
-    let a = x,
-      b = x;
-    while (a > 0 && S.occ[row * S.W + a - 1]) a--;
-    while (b < S.W - 1 && S.occ[row * S.W + b + 1]) b++;
-    return (b - a + 1) * cell;
-  };
-  // The neck in the silhouette: the narrowest row between the torso and the head top (big helmets
-  // and hair are wide, the neck under them is not).
-  let neckPt = null;
-  if (seed >= 0)
-    for (let y = fromCell(seed).y + 0.05 * H; y <= topY - 0.05 * H; y += cell) {
-      const w = width(y);
-      if (w > 0 && (!neckPt || w < neckPt.w)) neckPt = { x: cx, y, w, half: w / 2 + 2 * cell };
-    }
-
-  m.headTop = new THREE.Vector3(headEnd ? headEnd.p.x * 0.3 + cx * 0.7 : cx, topY, depthAt(cx, at(0.96), 0.03 * H));
+  m.headTop = new THREE.Vector3(cx, topY, depthAt(cx, (bodyTop + topY) / 2, 0.03 * H));
 
   // --- arms
-  const torsoRows = pts.filter((p) => Math.abs(p.y - at(0.5)) < 0.02 * H);
-  const ext = (sg) => torsoRows.reduce((a, p) => Math.max(a, (p.x - cx) * sg), 0);
-  const torsoHalf = Math.min(ext(1), ext(-1)) || 0.15 * H;
+  // Half the torso's width where the arms start: up from the waist until the row jumps wider (an arm
+  // held out) or the arm merges into it (an armpit).
+  const sideHalf = (y, sgn) => {
+    const r = middle(y);
+    return r ? (sgn > 0 ? r[1] - cx : cx - r[0]) : 0;
+  };
+  const halves = [];
+  for (let f = 0.3; f <= 0.85; f += 0.02) halves.push(Math.min(sideHalf(up(f), 1), sideHalf(up(f), -1)));
+  halves.sort((a, b) => a - b);
+  const waist = halves[Math.floor(halves.length * 0.4)] || 0.09 * H;
+  const chestWall = (sgn) => {
+    let last = sideHalf(up(0.45), sgn);
+    for (let y = up(0.45); y <= up(0.85); y += cell) {
+      const w = sideHalf(y, sgn);
+      if (w > last + 0.025 * H) break;
+      if (w) last = w;
+    }
+    return last;
+  };
+  const wall = Math.min(chestWall(1), chestWall(-1)) || waist;
+  // The joint sits near the chest's side: just outside a slim chest, inside a boxy one (armour, thick bodies).
+  const boxy = Math.max(0, Math.min(1, (waist / wall - 0.78) / 0.09));
+  const shoulderOut = Math.min(1.4 * waist, wall * (1.08 - 0.16 * boxy));
+  // Beside a lowered arm the outline at shoulder height shows the shoulder itself.
+  const shoulderDown = Math.max(shoulderOut, Math.min(0.78 * Math.min(sideHalf(up(0.86), 1), sideHalf(up(0.86), -1)), 0.2 * H));
+  // Arms against the body: straight from the shoulder to the lowest point of the hand, which shows
+  // outside the leg.
+  const armAtTheSide = (sgn) => {
+    const shoulder = new THREE.Vector3(cx + sgn * shoulderDown, up(0.86), 0);
+    const len = bodyTop - at(crotch);
+    const knee = legAt(g + 0.55 * legH, sgn);
+    const out = Math.max(0.95 * shoulderDown, knee ? (knee.x - cx) * sgn + knee.half + 0.01 * H : 0);
+    let tip = null;
+    for (const p of pts) if ((p.x - cx) * sgn > out && p.y > shoulder.y - 1.4 * len && p.y < shoulder.y && (!tip || p.y < tip.y)) tip = p;
+    if (!tip || shoulder.y - tip.y < 0.65 * len || shoulder.y - tip.y > 1.35 * len) return null;
+    const end = new THREE.Vector3(tip.x, tip.y, 0);
+    return { shoulder, elbow: shoulder.clone().lerp(end, 0.38), wrist: shoulder.clone().lerp(end, 0.72), tip: end };
+  };
   const arms = {};
   for (const [s, sgn] of [['L', leftSgn], ['R', -leftSgn]]) {
     // The hand: the furthest end on this side that isn't a foot or the head. Things hanging off the
     // head (a bandana tail, a ponytail, long ears) also stick out sideways, but their way into the
     // torso comes down through the neck; an arm joins the torso below it.
     const viaHead = (e) => !!neckPt && lineTo(e.i).some((p) => Math.abs(p.x - neckPt.x) < neckPt.half && p.y > neckPt.y + 2 * cell);
-    const hand = ends.find((e) => (e.p.x - cx) * sgn > torsoHalf * 0.6 && e.p.y > at(Math.min(0.3, crotch - 0.08)) && e !== headEnd && !viaHead(e));
-    let path = null;
-    if (hand && ridge) {
-      const line = lineTo(hand.i); // hand -> torso
-      // The shoulder is where the centre line enters the thick torso.
-      const thick = line.map((p) => D[toCell(p.x, p.y)] || 0);
-      const outer = thick.slice(0, Math.max(3, Math.floor(line.length * 0.35)));
-      const armD = median(outer) || 1;
-      let k = line.findIndex((p, j) => j > outer.length * 0.5 && (thick[j] > armD * 1.9 || Math.abs(p.x - cx) < torsoHalf * 0.9));
-      if (k < 0) k = line.length - 1;
-      // A shoulder joint is never far outside the torso. Big shoulder pads or gloves can look like
-      // the torso starting early: then carry on in to just outside the torso's side.
-      if (Math.abs(line[k].x - cx) > torsoHalf * 1.5) {
-        const k2 = line.findIndex((p, j) => j > k && Math.abs(p.x - cx) <= torsoHalf * 1.3);
-        if (k2 > 0) k = k2;
-      }
-      const arm = line.slice(0, k + 1).reverse(); // shoulder -> hand tip
-      const reach = arm[0].distanceTo(arm[arm.length - 1]);
-      if (arm.length >= 6 && reach > 0.18 * H) path = { arm, thick: thick.slice(0, k + 1).reverse() };
+    const hand = ends.find((e) => (e.p.x - cx) * sgn > waist * 0.8 && e.p.y > g + 0.5 * legH && !viaHead(e));
+    let line = hand && ridge ? lineTo(hand.i).filter((p) => (p.x - cx) * sgn > 0) : null; // hand -> torso
+    const lowered = hand && (up(0.86) - hand.p.y) / Math.abs(hand.p.x - cx - sgn * shoulderOut) > 0.8;
+    const shoulderHalf = lowered ? shoulderDown : shoulderOut;
+    const joint = new THREE.Vector3(cx + sgn * shoulderHalf, up(0.86), 0);
+    if (line) {
+      // The arm is the line up to where it comes closest to the shoulder joint.
+      let k = 0;
+      line.forEach((p, j) => p.distanceTo(joint) < line[k].distanceTo(joint) && (k = j));
+      line = line.slice(0, k + 1);
+      if (line.length < 6 || line[0].distanceTo(joint) < 0.18 * H) line = null;
+      // An arm against the body: its line wanders off through the torso.
+      else if (lowered && line.some((p) => (p.x - cx) * sgn < shoulderHalf - 0.05 * H)) line = null;
     }
-    if (path) {
-      const { arm, thick } = path;
-      const shoulder = arm[0].clone();
-      const dir = arm[arm.length - 1].clone().sub(shoulder).normalize();
-      const down = dir.y < -0.8; // arms hanging: the line enters the torso at the armpit, below the joint
-      if (down) shoulder.y = Math.min(at(0.84), shoulder.y + 0.06 * H);
-      else shoulder.x -= sgn * 0.02 * H; // the joint sits a little inside the deltoid
+    if (line) {
+      const tip = line[0].clone();
+      const dir = tip.clone().sub(joint).normalize();
+      // An arm held out shows the height of its shoulder itself.
+      if (dir.y > -0.45) {
+        const near = line.filter((p) => (p.x - cx) * sgn > shoulderHalf && (p.x - cx) * sgn < shoulderHalf + 0.3 * Math.abs(tip.x - joint.x));
+        if (near.length > 3) {
+          const mid = near.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(near.length);
+          const tilt = (near[0].y - near[near.length - 1].y) / (near[0].x - near[near.length - 1].x || 1);
+          const y = mid.y + Math.max(-0.5, Math.min(0.5, tilt)) * (joint.x - mid.x);
+          joint.y = (joint.y + Math.max(up(0.72), Math.min(up(0.98), y))) / 2; // wide sleeves hang below the arm
+        }
+      }
+      // From the shoulder joint out along the arm's middle (the first part is still inside the shoulder).
+      const arm = [joint, ...line.reverse().filter((p) => p.distanceTo(joint) > 0.05 * H && p.clone().sub(joint).dot(dir) > 0)];
       // Wrist: the narrowest point before the hand, measured across the arm in 3D the widest way
-      // (a palm-down hand looks thin from the front, but its palm is broad).
-      const axis = arm[arm.length - 1].clone().sub(arm[0]).normalize();
-      const u1 = new THREE.Vector3(0, 0, 1).addScaledVector(axis, -axis.z).normalize();
+      // (a palm-down hand looks thin from the front, but its palm is broad). A hand is about 28%
+      // of the arm; the further from that, the clearer the narrowing has to be.
+      const lower = pointAlong(arm, 0.5);
+      const axis = tip.clone().sub(lower).normalize();
+      const u1 = new THREE.Vector3(0, 0, 1);
       const u2 = new THREE.Vector3().crossVectors(axis, u1);
+      const tmp = new THREE.Vector3();
       const across = (p0) => {
         let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity, n = 0;
-        const tmp = new THREE.Vector3();
         for (const q of pts) {
-          tmp.set(q.x - p0.x, q.y - p0.y, q.z);
-          if (Math.abs(tmp.dot(axis)) > 0.006 * H) continue;
-          const a = tmp.dot(u1), b = tmp.dot(u2);
-          if (Math.hypot(a, b) > 0.09 * H) continue;
-          a0 = Math.min(a0, a), a1 = Math.max(a1, a), b0 = Math.min(b0, b), b1 = Math.max(b1, b), n++;
+          tmp.set(q.x - p0.x, q.y - p0.y, 0);
+          if (Math.abs(tmp.dot(axis)) > 0.008 * H) continue;
+          const b = tmp.dot(u2);
+          if (Math.abs(b) > 0.06 * H) continue;
+          a0 = Math.min(a0, q.z), a1 = Math.max(a1, q.z), b0 = Math.min(b0, b), b1 = Math.max(b1, b), n++;
         }
         return n > 3 ? Math.max(a1 - a0, b1 - b0) : Infinity;
       };
-      let wi = indexAlong(arm, 0.76),
-        wd = Infinity;
-      for (let f = 0.58; f <= 0.9; f += 0.02) {
-        const j = indexAlong(arm, f);
-        const wv = across(arm[j]);
-        if (wv < wd * 0.98) [wd, wi] = [wv, j];
+      const cand = [];
+      for (let f = 0.6; f <= 0.84; f += 0.02) cand.push({ f, w: across(pointAlong(arm, f)) });
+      const thin = Math.min(...cand.map((c) => c.w));
+      let wf = 0.72;
+      if (Number.isFinite(thin) && thin > 0) {
+        const cost = (c) => c.w / thin + 12 * (c.f - 0.72) ** 2 * 5;
+        wf = cand.reduce((a, c) => (cost(c) < cost(a) ? c : a)).f;
       }
-      const wrist = arm[wi].clone();
-      const tip = arm[arm.length - 1].clone();
-      // Elbow: about 55% of the way from the shoulder to the wrist, along the arm's own line.
-      const toWrist = arm.slice(0, wi + 1);
-      const elbow = pointAlong(toWrist.length > 1 ? toWrist : [shoulder, wrist], 0.55);
-      arms[s] = { shoulder, elbow, wrist, tip };
-    } else arms[s] = traceArmBySlices(pts, cx, sgn, H, at);
+      arms[s] = { shoulder: joint.clone(), elbow: pointAlong(arm, wf * 0.525), wrist: pointAlong(arm, wf), tip };
+    } else arms[s] = armAtTheSide(sgn) || traceArmBySlices(pts, cx, sgn, H, at, new THREE.Vector3(cx + sgn * shoulderDown, up(0.86), 0), bodyTop - at(crotch));
   }
   for (const s of ['L', 'R']) {
     const a = arms[s];
@@ -453,28 +534,11 @@ export function autoFind(root, { fingers = true, symmetric = true } = {}) {
     m[`handTip.${s}`] = new THREE.Vector3(a.tip.x, a.tip.y, depthAt(a.tip.x, a.tip.y, 0.015 * H));
   }
 
-  // --- neck: the narrowest row between the shoulders and the head top, at its base
+  // --- neck base and chest: just below the neck's narrowest row, never under the shoulders
   const shoulderY = Math.max(m['shoulder.L'].y, m['shoulder.R'].y);
-
-  let neckY = shoulderY + 0.04 * H,
-    narrow = Infinity;
-  const yLo = Math.min(shoulderY, at(0.9)),
-    yHi = Math.max(yLo + 0.02 * H, topY - 0.12 * (topY - m.pelvis.y));
-  for (let y = yLo; y <= yHi; y += cell) {
-    const w = width(y);
-    if (w > 0 && w < narrow) [narrow, neckY] = [w, y];
-  }
-  // the base: down from the narrowest row until the shoulders start
-  let base = neckY;
-  for (let y = neckY; y >= shoulderY - 0.03 * H; y -= cell) {
-    if (width(y) > narrow * 1.6) break;
-    base = y;
-  }
-  // A neck base is never far above the shoulders (big helmets narrow above it, not below).
-  const neckBase = Math.max(shoulderY - 0.02 * H, Math.min(base, neckY, shoulderY + 0.05 * H));
+  const neckBase = Math.max(shoulderY + 0.01 * H, up(0.92));
   m.neck = new THREE.Vector3(cx, neckBase, depthAt(cx, neckBase, 0.02 * H));
-  const chestY = m.pelvis.y + 0.6 * (m.neck.y - m.pelvis.y);
-  m.chest = new THREE.Vector3(cx, chestY, depthAt(cx, chestY, 0.03 * H));
+  m.chest = new THREE.Vector3(cx, up(0.69), depthAt(cx, up(0.69), 0.03 * H));
 
   // Characters are (nearly) symmetric: average each left/right pair, so one side's mistake is halved.
   if (symmetric)
@@ -491,12 +555,12 @@ export function autoFind(root, { fingers = true, symmetric = true } = {}) {
 }
 
 /** Arms that touch the body in the silhouette: follow the arm through horizontal slices of the mesh. */
-function traceArmBySlices(pts, cx, sgn, H, at) {
+function traceArmBySlices(pts, cx, sgn, H, at, shoulder, armLen) {
   const lat = (p) => (p.x - cx) * sgn;
   const centroid = (arr) => arr.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(arr.length);
   const path = [];
   let prev = null;
-  for (let f = 0.8; f >= 0.2; f -= 0.01) {
+  for (let f = (shoulder.y - at(0)) / H - 0.03; f >= 0.15; f -= 0.01) {
     const s = pts.filter((p) => Math.abs(p.y - at(f)) < 0.005 * H && lat(p) > 0).sort((a, b) => lat(a) - lat(b));
     if (s.length < 6) continue;
     let cut = -1,
@@ -515,12 +579,10 @@ function traceArmBySlices(pts, cx, sgn, H, at) {
     prev = c;
   }
   if (path.length < 3) {
-    const shoulder = new THREE.Vector3(cx + sgn * 0.11 * H, at(0.81), 0);
-    const tip = new THREE.Vector3(cx + sgn * 0.2 * H, at(0.4), 0);
-    return { shoulder, elbow: shoulder.clone().lerp(tip, 0.44), wrist: shoulder.clone().lerp(tip, 0.8), tip };
+    // Nothing to follow: arms straight down, about as long as the torso.
+    const tip = new THREE.Vector3(shoulder.x + sgn * 0.02 * H, shoulder.y - armLen, 0);
+    return { shoulder, elbow: shoulder.clone().lerp(tip, 0.38), wrist: shoulder.clone().lerp(tip, 0.72), tip };
   }
-  const top = path[0];
-  const shoulder = new THREE.Vector3(top.x - sgn * 0.01 * H, Math.min(at(0.82), top.y + 0.07 * H), top.z);
   // The trace stops where the hand touches the thigh: carry on along the forearm to the finger tip.
   const last = path[path.length - 1];
   const from = path[Math.max(0, path.length - 6)];
@@ -536,8 +598,8 @@ function traceArmBySlices(pts, cx, sgn, H, at) {
     if (t <= best || t > 0.2 * H) continue;
     if (tmp.addScaledVector(dir, -t).length() < 0.03 * H) [best, tip] = [t, p.clone()];
   }
-  const line = [shoulder, ...path, tip];
-  return { shoulder, elbow: pointAlong(line, 0.44), wrist: pointAlong(line, 0.8), tip };
+  const line = [shoulder, ...path.filter((p) => p.y < shoulder.y - 0.03 * H), tip];
+  return { shoulder, elbow: pointAlong(line, 0.38), wrist: pointAlong(line, 0.72), tip };
 }
 
 // ---------------------------------------------------------------------------

@@ -212,6 +212,19 @@ export class RigBuilder {
     this.select('pelvis');
   }
 
+  /** One click: find the joints and build. A skeleton made here before is fitted again, keeping its clips. */
+  async auto() {
+    if (this.active) return;
+    if (app.model && builtMarkers(app.model.rig)) {
+      const ok = await confirmDialog('Fit the skeleton again?', 'AnimStudio finds all joints again and updates the skeleton. Your animations are kept; joints you moved by hand are placed anew.', { ok: 'Fit again' });
+      if (!ok) return;
+    }
+    await this.open();
+    if (!this.active) return; // cancelled
+    if (this.editing) this.autoAgain();
+    this.build({ auto: true });
+  }
+
   keys() {
     return markerKeys(this.fingers);
   }
@@ -674,7 +687,7 @@ export class RigBuilder {
     this.vp.needsEval = true;
   }
 
-  build() {
+  build({ auto = false } = {}) {
     const model = app.model;
     const markers = {};
     for (const k of this.keys()) markers[k] = this.pos[k].clone();
@@ -698,6 +711,10 @@ export class RigBuilder {
       app.markDirty();
       // Keep the rig: save mesh + skeleton + sockets to AnimStudio/models (it would be lost on reload).
       import('../app/session.js').then((m) => m.saveRiggedModel()).catch((e) => toast('Could not save the rigged model: ' + e.message, 'err'));
+      if (auto) {
+        toast(`Skeleton built: ${r.bones} bones. Add a walk with ✦ Moves to try it. A joint looks off?`, 'ok', { ms: 15000, action: { label: 'Adjust joints…', run: () => this.open() } });
+        return;
+      }
       toast(`Skeleton built: ${r.bones} bones${rebuilt.rig.humanoid ? ' · humanoid ✓' : ''}. Turn on “Weights” and click bones to check the skinning.`, 'ok', {
         ms: 12000,
         action: { label: 'Make moves…', run: () => import('../app/commands.js').then((c) => c.run('tools.moveMaker')) },

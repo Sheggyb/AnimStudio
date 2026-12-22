@@ -4,6 +4,15 @@ Newest first. "Press F5" after an update means the browser tab must reload to ru
 
 ---
 
+## 1.5.0 — 2026-12-22 — one-click skeletons
+
+Press F5.
+
+- **Auto skeleton:** one click finds the joints, builds the skeleton and saves the character. It's offered when you open a character without a skeleton, on the Rig tab and in the Tools menu. *Adjust joints…* afterwards if something looks off. On a skeleton AnimStudio made before, it fits the joints again and keeps your clips.
+- **Much more accurate joint finding.** Checked against three characters with artist-made skeletons in 11 poses each, the average error went from 3.3–7.0% of the body height to 1.1–1.7%. Hips are no longer too low, big-headed characters with lowered arms work, and so do arms against the body.
+- **Characters with more than 200,000 vertices** (such as Meshy models) are read in full; their shoulders used to end up inside the chest.
+- The *Unsaved work found* question no longer appears for an autosave that holds only the empty starter clip.
+
 ## 1.4.1 — 2026-12-22 — your work is safer, and exports are clean
 
 Restart AnimStudio (`start.bat`) and press F5.

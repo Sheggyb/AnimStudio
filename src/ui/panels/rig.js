@@ -46,9 +46,10 @@ export class RigPanel {
           'button',
           builtMarkers(rig)
             ? { class: 'small primary', style: { marginTop: '6px' }, title: 'Move joints of this skeleton (shoulders, hips, knees…) and update it. Your animations are kept.', onclick: () => run('tools.buildSkeleton') }
-            : { class: rig.humanoid ? 'small' : 'small primary', style: { marginTop: '6px' }, title: 'Place joint markers (or let Auto-find guess them) and build a new humanoid skeleton with automatic skin weights', onclick: () => run('tools.buildSkeleton') },
+            : { class: 'small', style: { marginTop: '6px' }, title: 'Place joint markers (or let Auto-find guess them) and build a new humanoid skeleton with automatic skin weights', onclick: () => run('tools.buildSkeleton') },
           builtMarkers(rig) ? '✎ Edit skeleton (move joints)…' : rig.humanoid ? 'Rebuild skeleton…' : 'Build skeleton (place joints)…'
         ),
+        h('button', { class: 'small' + (rig.humanoid ? '' : ' primary'), title: 'Find all joints and build the skeleton in one step. You can adjust joints afterwards.', onclick: () => run('tools.autoSkeleton') }, builtMarkers(rig) ? '↻ Fit skeleton again (automatic)' : '⚡ Auto skeleton (one click)'),
         h(
           'div',
           { class: 'col', style: { gap: '3px', marginTop: '4px' } },
