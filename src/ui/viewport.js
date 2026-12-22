@@ -889,7 +889,11 @@ export class Viewport {
   tick() {
     requestAnimationFrame(this.tick);
     this.timer.update();
-    const dt = Math.min(0.1, this.timer.getDelta());
+    this.frame(Math.min(0.1, this.timer.getDelta()));
+  }
+
+  /** Bring the pose, helpers and picture up to date (dt 0: without moving time on). */
+  frame(dt = 0) {
     if (this.model && this.preview) {
       const c = this.preview;
       if (this.previewPlaying !== false && c.duration > 0) this.previewTime = (this.previewTime + dt * (app.settings.speed || 1)) % c.duration;

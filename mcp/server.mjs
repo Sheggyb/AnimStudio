@@ -95,7 +95,7 @@ const TOOLS = [
   tool('list_clips', 'List clips', 'Clips (animations) of the current character.', none, READ),
   tool('select_clip', 'Select a clip', 'Select a clip and play it in the viewport.', { type: 'object', properties: { name: { type: 'string' }, play: { type: 'boolean' } }, required: ['name'] }, VIEW),
   tool('play', 'Play / pause', 'Play or pause, optionally a given clip and playback speed.', { type: 'object', properties: { play: { type: 'boolean' }, clip: { type: 'string' }, speed: { type: 'number' } } }, VIEW),
-  tool('set_time', 'Go to a frame', 'Pause and jump to a frame (30 fps by default) or seconds.', { type: 'object', properties: { frame: { type: 'number' }, seconds: { type: 'number' } } }, VIEW),
+  tool('set_time', 'Go to a frame', 'Pause and jump to a frame (at the project fps, see status) or seconds.', { type: 'object', properties: { frame: { type: 'number' }, seconds: { type: 'number' } } }, VIEW),
   tool('list_motion_types', 'Motion types', 'Procedural motion types for generate_motion and their default parameters (walk, run, jog, sprint, sneak, march, limp, idle).', none, READ),
   tool(
     'generate_motion',
@@ -110,7 +110,7 @@ const TOOLS = [
   tool(
     'key_pose',
     'Key a pose',
-    'Keyframe a pose (or several) on a clip using anatomical angles — the way to hand-author new motion (attacks, gestures, jumps...). Pass either frame + bones/hips, or poses: [{frame, bones, hips}, ...] for many keys at once. Smooth interpolation by default. The clip extends if a frame is past its end. Use ik to place hands/feet by position instead of angles.',
+    'Keyframe a pose (or several) on a clip using anatomical angles — the way to hand-author new motion (attacks, gestures, jumps...). Pass either frame + bones/hips, or poses: [{frame, bones, hips}, ...] for many keys at once. Smooth interpolation by default. The clip extends if a frame is past its end. Use ik to place hands/feet by position instead of angles. The answer names the layer used; not_visible lists bones whose keys were refused or are covered by another layer.',
     {
       type: 'object',
       properties: {
@@ -131,7 +131,7 @@ const TOOLS = [
   tool('delete_clip', 'Delete clips', 'Delete one clip (or a list of clip names). Undoable.', { type: 'object', properties: { name: { type: ['string', 'array'], items: { type: 'string' } } }, required: ['name'] }, EDIT),
   tool('rename_clip', 'Rename a clip', 'Rename a clip.', { type: 'object', properties: { name: { type: 'string' }, to: { type: 'string' } }, required: ['name', 'to'] }, EDIT),
   tool('set_loop', 'Loop on/off', 'Mark a clip as looping or one-shot.', { type: 'object', properties: { name: { type: 'string' }, loop: { type: 'boolean' } }, required: ['name'] }, { ...EDIT, idempotentHint: true }),
-  tool('delete_keys', 'Delete keys', 'Delete keys of a clip (optionally only at given frames and/or bones).', { type: 'object', properties: { clip: { type: 'string' }, frames: { type: 'array', items: { type: 'number' } }, bones: { type: 'array', items: { type: 'string', description: bone } } } }, EDIT),
+  tool('delete_keys', 'Delete keys', 'Delete keys of a clip (optionally only at given frames and/or bones).', { type: 'object', properties: { clip: { type: 'string' }, layer: { type: 'string', description: 'Layer name (default: active layer)' }, frames: { type: 'array', items: { type: 'number' } }, bones: { type: 'array', items: { type: 'string', description: bone } } } }, EDIT),
   tool(
     'apply_modifier',
     'Apply a modifier',
@@ -201,7 +201,7 @@ Workflow: status -> (load_model / build_skeleton if needed) -> create motion -> 
 - "New" motion: generate_motion (walk, run, jog, sprint, sneak, march, limp, idle) then regenerate_motion / adjust_motion to tune it.
 - Hand-authored actions (attacks, gestures, jumps): create_clip + key_pose with anatomical angles (get_rig explains the conventions). Key the extremes first (anticipation, contact, follow-through, recovery), keep the first and last pose equal for loops.
 - Existing moves: list_moves / add_move (animation packs or the user's saved moves), then adjust_motion.
-- Check with snapshot (several frames / views) and analyze_clip (foot sliding, sinking, loop seam, speed); fix sliding feet with apply_modifier op "footplant", add footstep events with op "footsteps". Tell the user what you changed. Frames are 30 fps.
+- Check with snapshot (several frames / views) and analyze_clip (foot sliding, sinking, loop seam, speed); fix sliding feet with apply_modifier op "footplant", add footstep events with op "footsteps". Tell the user what you changed. Frames count at the project's fps (30 unless the user changed it; see status).
 - Transitions: sequence_clips plays clips one after another as a game blends them (Idle -> Walk -> Run).
 - For a game: export_glb (engine "godot" names looping clips so Godot loops them; root_motion "root" puts the travel on the root bone).
 - Weapons: add_sockets (if list_props shows them missing) -> attach_prop (rifle, bazooka, pistol, grenade or a .glb from AnimStudio/props) -> weapon_animation (hold / aim / fire / throw, or hold_in_clip to carry it in a walk) -> snapshot. For custom actions key the body with key_pose, then the arms with key_weapon_pose (weapon placement + IK). Weapon actions (aim, fire, reload) usually go on an override layer masked to the upper body so the legs keep running/idling underneath.`;

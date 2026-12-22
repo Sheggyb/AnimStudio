@@ -177,11 +177,13 @@ class App extends Emitter {
     this.markDirty();
   }
 
-  /** Props (weapons…) attached to sockets; part of the project. */
+  /** Props (weapons…) attached to sockets; part of the project. Prop objects are never changed in place. */
   setProps(props, label = 'Props') {
+    this.history.push(label, this.snapshot());
     this.project.props = props;
     this.markDirty();
     this.emit('props', label);
+    this.emit('history');
   }
 
   markDirty() {
@@ -289,6 +291,7 @@ class App extends Emitter {
       layerId: this.layerId,
       excluded: new Set(this.excluded),
       poses: this.project.poses,
+      props: this.project.props,
     };
   }
   restore(s) {
@@ -296,6 +299,8 @@ class App extends Emitter {
     this.clips = s.clips;
     this.excluded = new Set(s.excluded);
     this.project.poses = s.poses;
+    const sameProps = s.props === this.project.props;
+    this.project.props = s.props;
     const sameClip = s.clipId === this.clipId;
     this.clipId = s.clipId && this.clips.some((c) => c.id === s.clipId) ? s.clipId : this.clips[0]?.id || null;
     const c = this.committedClip;
@@ -307,6 +312,7 @@ class App extends Emitter {
     if (!sameClip) this.emit('clipSelect');
     this.emit('clip', {});
     this.emit('poses');
+    if (!sameProps) this.emit('props');
     this.emit('history');
   }
 
@@ -414,6 +420,24 @@ class App extends Emitter {
     this.live = null;
     this.version++;
     this.emit('clip', { live: false });
+  }
+
+  /** Run several edits as one undo step. If fn fails, everything it did is taken back. */
+  async group(label, fn) {
+    const mark = this.history.mark();
+    const before = this.snapshot();
+    try {
+      const r = await fn();
+      if (this.history.collapse(mark, label, before)) this.emit('history');
+      return r;
+    } catch (e) {
+      if (this.history.collapse(mark, label, before)) {
+        this.undo();
+        this.history.redoStack.pop();
+        this.emit('history');
+      }
+      throw e;
+    }
   }
 
   undo() {

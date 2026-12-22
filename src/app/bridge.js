@@ -17,7 +17,7 @@ import { evalBone, makeXform } from '../core/evaluate.js';
 import { keyWeaponPoses, keySupportHand, solveLimbTargets } from './weaponik.js';
 import { makeWeaponClip, holdInClip } from './weaponanim.js';
 import { applyPose } from '../core/evaluate.js';
-import { keyBone } from '../core/keying.js';
+import { keyBone, findLayer, pickLayer, keyHidden } from '../core/keying.js';
 import { anatomicalLocal, bodyOffsetLocal, resolveBone, controllableBones, bodyAxes } from '../core/anatomy.js';
 import { generateMotion, GAITS, MOTION_TYPES } from '../core/gait.js';
 import { applyStyle, STYLE_DEFAULTS } from '../core/style.js';
@@ -93,9 +93,18 @@ function addAndShow(clip, label) {
 /** Apply anatomical pose specs as keys. specs: [{frame|seconds, bones: {ref: {swing,spread,twist}}, hips: {move:[l,u,f], ...rot}}] */
 function keyPoses(clip, specs, { relative = false, interp = 'smooth', layer = null } = {}) {
   const rig = app.rig;
-  const li = layer != null ? Math.max(0, clip.layers.findIndex((l) => l.name === layer || l.id === layer)) : app.layerIndex;
+  const li = pickLayer(clip, layer, app.layerId);
   const ip = INTERP[interp] ?? SMOOTH;
   const report = { keyed: 0, unknown: new Set() };
+  const unseen = new Map(); // bone -> why its key isn't there or can't be seen
+  // Key bone i and count it only if the layer can really move it.
+  const key = (i, t, target, which) => {
+    const name = rig.names[i];
+    const hidden = keyHidden(clip, li, name);
+    if (hidden) unseen.set(rig.kind[i] || name, hidden.masked ? `not keyed: ${hidden.reason}` : `keyed, but ${hidden.reason}`);
+    if (hidden?.masked) return;
+    if (keyBone(clip, li, name, t, target, rig.rest[i], which, ip)) report.keyed++;
+  };
   const x = makeXform();
   for (const spec of specs) {
     const t = Math.min(clip.duration, Math.max(0, spec.seconds ?? (spec.frame ?? 0) / fps()));
@@ -111,8 +120,7 @@ function keyPoses(clip, specs, { relative = false, interp = 'smooth', layer = nu
       const hasRot = v.swing != null || v.spread != null || v.twist != null;
       const q = hasRot ? anatomicalLocal(rig, i, v, relative ? x.q : null) : x.q.clone();
       const p = v.move ? bodyOffsetLocal(rig, i, v.move, relative ? x.p : null) : x.p.clone();
-      keyBone(clip, li, rig.names[i], t, { p, q, s: x.s.clone() }, rig.rest[i], { rot: hasRot, pos: !!v.move, scl: false }, ip);
-      report.keyed++;
+      if (hasRot || v.move) key(i, t, { p, q, s: x.s.clone() }, { rot: hasRot, pos: !!v.move, scl: false });
     }
     // IK targets after the angles: { ik: { 'hand.R': [l,u,f] (from chest), 'foot.L': [l,u,f] (from root) }, poles }
     if (spec.ik && Object.keys(spec.ik).length) {
@@ -121,13 +129,12 @@ function keyPoses(clip, specs, { relative = false, interp = 'smooth', layer = nu
       const r = solveLimbTargets(rig, spec.ik, spec.poles || {});
       for (const i of new Set(r.changed)) {
         const b = rig.bones[i];
-        keyBone(clip, li, rig.names[i], t, { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() }, rig.rest[i], { rot: true, pos: false, scl: false }, ip);
-        report.keyed++;
+        key(i, t, { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() }, { rot: true, pos: false, scl: false });
       }
       for (const [k, cm] of Object.entries(r.misses)) if (cm > 1.5) (report.ik_misses ||= []).push({ frame: Math.round(t * fps()), limb: k, miss_cm: cm });
     }
   }
-  return { keyed: report.keyed, unknown_bones: [...report.unknown], ik_misses: report.ik_misses };
+  return { keyed: report.keyed, layer: clip.layers[li].name, unknown_bones: [...report.unknown], not_visible: unseen.size ? Object.fromEntries(unseen) : undefined, ik_misses: report.ik_misses };
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +255,7 @@ const H = {
         if (maxT > d.duration) d.duration = maxT;
       }
       res = keyPoses(d, specs, { relative, interp, layer });
+      if (!res.keyed) return false; // nothing changed: no undo step
     }, { clipId: target.id });
     const edited = app.clips.find((x) => x.id === target.id);
     showLive(edited, specs.length > 1);
@@ -255,14 +263,15 @@ const H = {
     return { ...res, clip: clipInfo(edited) };
   },
 
-  async delete_keys({ clip, frames: fr = null, bones = null }) {
+  async delete_keys({ clip, frames: fr = null, bones = null, layer = null }) {
     need();
     const target = findClip(clip);
     const rig = app.rig;
     const names = bones ? bones.map((b) => rig.names[resolveBone(rig, b)]).filter(Boolean) : null;
     let n = 0;
+    const li = findLayer(target, layer, app.layerId);
     app.edit('AI: delete keys', (d) => {
-      const L = d.layers[app.layerIndex] || d.layers[0];
+      const L = d.layers[li];
       for (const bone in L.tracks) {
         if (names && !names.includes(bone)) continue;
         for (const k of TYPES) {
@@ -273,9 +282,10 @@ const H = {
           removeKeys(ch, idx);
         }
       }
+      if (!n) return false;
       pruneLayer(L);
     }, { clipId: target.id });
-    return { deleted: n };
+    return { deleted: n, layer: target.layers[li].name };
   },
 
   async list_motion_types() {
@@ -326,7 +336,7 @@ const H = {
     const c = findClip(clip);
     const values = { ...Object.fromEntries(def.fields.map((f) => [f.key, f.value])), ...params };
     const range = from_frame != null && to_frame != null ? [from_frame / fps(), to_frame / fps()] : null;
-    const ctx = { rig: app.rig, li: app.layerIndex, fps: fps(), bones: def.noBones ? null : resolveBones(bones), range };
+    const ctx = { rig: app.rig, li: findLayer(c, null, app.layerId), fps: fps(), bones: def.noBones ? null : resolveBones(bones), range };
     let msg;
     app.edit(`AI: ${def.title}`, (d) => (msg = def.apply(d, ctx, values)), { clipId: c.id });
     const edited = app.clips.find((x) => x.id === c.id);
@@ -457,8 +467,8 @@ const H = {
       app.setPlaying(false);
       app.setTime(frame / fps());
     }
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    vp.renderer.render(vp.scene, vp.camera);
+    // Drawn here rather than waiting for the browser, which stops drawing tabs in the background.
+    vp.frame(0);
     const src = vp.renderer.domElement;
     const s = Math.min(1, width / src.width);
     const c = document.createElement('canvas');
@@ -555,9 +565,9 @@ const H = {
   async key_weapon_pose({ clip = null, poses, prop = null, support = true, elbow = 'down', support_elbow = 'down', layer = null }) {
     need();
     const c = findClip(clip);
-    const r = await keyWeaponPoses(c, poses, { propView: ctxRefs.propView, prop, support, elbow, supportElbow: support_elbow, layer });
+    const r = await keyWeaponPoses(c, poses, { propView: ctxRefs.propView, prop, support, elbow, supportElbow: support_elbow, layer, extend: true });
     showLive(app.clips.find((x) => x.id === c.id), poses.length > 1);
-    if (poses.length === 1) app.setTime((poses[0].frame ?? 0) / fps());
+    if (poses.length === 1) app.setTime(poses[0].seconds ?? (poses[0].frame ?? 0) / fps());
     return r;
   },
 

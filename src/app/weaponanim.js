@@ -68,7 +68,11 @@ function kicked(a, k, f) {
   return { grip: [a.grip[0], a.grip[1] + 0.01 * f, a.grip[2] - k.back * f], aim: [a.aim[0], a.aim[1] + k.up * f] };
 }
 
-/** Poses (frames at 30 fps) for one action, for a right-handed hold. */
+// The actions below are written in frames at 30 fps; they are keyed in seconds, so they play at the
+// same speed whatever frame rate the project uses.
+const FPS = 30;
+
+/** Poses for one action, for a right-handed hold. */
 function actionPoses(kind, action, frames) {
   const every = (pose, step = 8) => {
     const out = [];
@@ -146,15 +150,17 @@ export async function makeWeaponClip(action, { propView, prop = null } = {}) {
   const m = held.p.socket === 'Weapon_L' ||rig.kind[rig.byName.get(held.p.socket)] === 'hand.L' ? -1 : 1;
   const frames = LENGTH[action];
   const s = armScale(rig);
-  const poses = actionPoses(kind, action, frames).map((ps) => mirror(scaled(ps, s), m));
+  const poses = actionPoses(kind, action, frames).map(({ frame, ...ps }) => ({ ...mirror(scaled(ps, s), m), seconds: frame / FPS }));
   const name = `${held.p.name}_${action[0].toUpperCase()}${action.slice(1)}`;
   const clip = generateMotion(rig, 'idle', { name, cycles: 1 });
-  if (frames / app.fps < clip.duration) trim(clip, 0, frames / app.fps);
+  if (frames / FPS < clip.duration) trim(clip, 0, frames / FPS);
   clip.loop = action !== 'throw';
   clip.meta = { source: 'new', note: `${held.p.name}: ${action}` };
-  app.addClip(clip, `Weapon ${action}`);
   const oneHand = action === 'throw' || (action === 'hold' && HOLD[kind]?.oneHand) || kind === 'grenade';
-  const r = await keyOnLayer(clip, poses, { propView, held, oneHand });
+  const r = await app.group(`${held.p.name} ${action}`, () => {
+    app.addClip(clip);
+    return keyOnLayer(clip, poses, { propView, held, oneHand });
+  });
   return { clip: app.clips.find((x) => x.id === clip.id), out_of_reach: r.out_of_reach };
 }
 
@@ -171,6 +177,6 @@ export async function holdInClip(clip, { propView, prop = null, aim = false } = 
   const poses = [];
   for (let f = 0; f < frames; f += 3) poses.push({ ...mirror(scaled(base, armScale(rig)), m), frame: f });
   poses.push({ ...mirror(scaled(base, armScale(rig)), m), frame: frames });
-  const r = await keyOnLayer(clip, poses, { propView, held, oneHand: !!base.oneHand || kind === 'grenade' });
+  const r = await app.group(`Hold ${held.p.name}`, () => keyOnLayer(clip, poses, { propView, held, oneHand: !!base.oneHand || kind === 'grenade' }));
   return { clip: app.clips.find((x) => x.id === clip.id), out_of_reach: r.out_of_reach };
 }

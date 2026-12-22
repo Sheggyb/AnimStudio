@@ -4,6 +4,15 @@ Newest first. "Press F5" after an update means the browser tab must reload to ru
 
 ---
 
+## 1.5.1 — 2026-12-22 — weapons, undo and AI fixes
+
+Press F5 (restart your AI app for the updated tool descriptions).
+
+- **Weapon animations play at the right speed at any frame rate.** At 60 fps they were twice as fast. Clips made that way keep their speed: make them again.
+- **One weapon animation is one undo step** (it took three), and everything you do to a weapon can be undone: attach, remove, move to another hand, drag, turn and resize.
+- **AI keys go where they should.** A mistyped layer name is refused instead of changing the base animation, and the AI is told when a key can't be seen (outside the layer's mask, or covered by a layer above). `delete_keys` can name a layer, and `key_weapon_pose` extends the clip when a pose is past its end.
+- **AI snapshots work while the AnimStudio tab is in the background.**
+
 ## 1.5.0 — 2026-12-22 — one-click skeletons
 
 Press F5.

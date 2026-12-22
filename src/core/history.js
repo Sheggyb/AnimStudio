@@ -24,6 +24,17 @@ export class History {
     this.undoStack.push({ label: e.label, snapshot: current });
     return e;
   }
+  /** The newest entry, to hand to collapse() after a series of edits. */
+  mark() {
+    return this.undoStack[this.undoStack.length - 1] || null;
+  }
+  /** Turn every entry added since `mark` into one that restores `snapshot`. Returns false if there were none. */
+  collapse(mark, label, snapshot) {
+    const at = mark ? this.undoStack.indexOf(mark) : -1;
+    if ((mark && at < 0) || at === this.undoStack.length - 1) return false;
+    this.undoStack.splice(at + 1, Infinity, { label, snapshot });
+    return true;
+  }
   clear() {
     this.undoStack.length = 0;
     this.redoStack.length = 0;

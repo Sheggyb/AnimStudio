@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { app } from './state.js';
 import { applyPose } from '../core/evaluate.js';
-import { keyBone } from '../core/keying.js';
+import { keyBone, pickLayer, keyHidden } from '../core/keying.js';
 import { solveTwoBone, applyPole } from '../core/ik.js';
 import { SMOOTH } from '../core/channel.js';
 
@@ -59,6 +59,14 @@ export async function heldProp(propView, ref = null) {
   return { p, obj, support, inner };
 }
 
+/** Layer to key the given arm bones on; throws when it can't move them. */
+function armLayer(rig, clip, layer, bones) {
+  const li = pickLayer(clip, layer, app.layerId);
+  const out = bones.find((i) => keyHidden(clip, li, rig.names[i])?.masked);
+  if (out !== undefined) throw new Error(`Layer "${clip.layers[li].name}" does not include the arms (${rig.names[out]}). Choose another layer.`);
+  return li;
+}
+
 function keyChain(d, li, rig, chain, t) {
   for (const i of chain) {
     const b = rig.bones[i];
@@ -103,10 +111,11 @@ function solveSupport(rig, held, propView, side, elbow, targetOverride = null) {
 
 /**
  * poses: [{ frame, grip: [left, up, forward] metres from the chest, aim: [yaw°(+left), pitch°(+up)], roll° }]
+ * (`seconds` can be given instead of `frame`)
  *    or  [{ frame, main: [l,u,f], support: [l,u,f], roll° }] — palms on their own sides, weapon between them.
  * Solves the main arm so the weapon sits there, then the support arm onto the weapon, and keys both.
  */
-export async function keyWeaponPoses(clip, poses, { propView, prop = null, support = true, supportSide = null, elbow = 'down', supportElbow = 'down', layer = null } = {}) {
+export async function keyWeaponPoses(clip, poses, { propView, prop = null, support = true, supportSide = null, elbow = 'down', supportElbow = 'down', layer = null, extend = false } = {}) {
   const rig = app.rig;
   const held = await heldProp(propView, prop);
   const side = held.p.socket === 'Weapon_L' ? 'L' : 'R';
@@ -117,15 +126,20 @@ export async function keyWeaponPoses(clip, poses, { propView, prop = null, suppo
   if (rig.parent[sock] !== ik.end) throw new Error(`${held.p.socket} must hang from the ${side} hand`);
   const sockLocal = new THREE.Matrix4().compose(rig.rest[sock].p, rig.rest[sock].q, rig.rest[sock].s);
   const offInv = propMatrix(held.p).invert();
-  const li = layer != null ? Math.max(0, clip.layers.findIndex((l) => l.name === layer || l.id === layer)) : app.layerIndex;
   const chain = [ik.upper, ik.lower, ik.end];
-  const report = { frames: [], out_of_reach: [] };
+  const other = support && held.support ? rig.ik[`hand.${sSide}`] : null;
+  const li = armLayer(rig, clip, layer, other ? [...chain, other.upper, other.lower, other.end] : chain);
+  const covered = keyHidden(clip, li, rig.names[ik.upper]);
+  const report = { frames: [], layer: clip.layers[li].name, not_visible: covered ? `the arms are ${covered.reason}` : undefined, out_of_reach: [] };
   const fps = app.fps;
+  const time = (ps) => Math.max(0, ps.seconds ?? (ps.frame ?? 0) / fps);
   app.edit(
-    'AI: weapon pose',
+    'Weapon pose',
     (d) => {
+      if (extend) d.duration = Math.max(d.duration, ...poses.map(time));
       for (const ps of poses) {
-        const t = Math.min(d.duration, Math.max(0, (ps.frame ?? 0) / fps));
+        const t = Math.min(d.duration, time(ps));
+        const frame = Math.round(t * fps);
         applyPose(d, t, rig);
         app.model.root.updateMatrixWorld(true);
         const ax = bodyAxes(rig);
@@ -166,14 +180,13 @@ export async function keyWeaponPoses(clip, poses, { propView, prop = null, suppo
         const reached = hand.getWorldPosition(V()).distanceTo(hp) <= 0.02 * rig.height;
         keyChain(d, li, rig, chain, t);
         let supMiss = 0;
-        if (support && held.support && rig.ik[`hand.${sSide}`]) {
+        if (other) {
           supMiss = solveSupport(rig, held, propView, sSide, ps.supportElbow || supportElbow, supportAt);
-          const s = rig.ik[`hand.${sSide}`];
-          keyChain(d, li, rig, [s.upper, s.lower, s.end], t);
+          keyChain(d, li, rig, [other.upper, other.lower, other.end], t);
         }
-        report.frames.push(ps.frame ?? 0);
+        report.frames.push(frame);
         const mainMiss = hand.getWorldPosition(V()).distanceTo(hp);
-        if (!reached || supMiss > 0.015) report.out_of_reach.push({ frame: ps.frame ?? 0, main_miss_cm: +(mainMiss * 100).toFixed(1), support_miss_cm: +(supMiss * 100).toFixed(1) });
+        if (!reached || supMiss > 0.015) report.out_of_reach.push({ frame, main_miss_cm: +(mainMiss * 100).toFixed(1), support_miss_cm: +(supMiss * 100).toFixed(1) });
       }
     },
     { clipId: clip.id }
@@ -187,10 +200,14 @@ export async function keySupportHand(clip, frames, { propView, prop = null, side
   const held = await heldProp(propView, prop);
   if (!held.support) throw new Error(`"${held.p.name}" has no support grip (add a node named "Support" to the GLB).`);
   const ik = rig.ik[`hand.${side}`];
-  const li = layer != null ? Math.max(0, clip.layers.findIndex((l) => l.name === layer || l.id === layer)) : app.layerIndex;
+  const li = armLayer(rig, clip, layer, [ik.upper, ik.lower, ik.end]);
+  const last = Math.round(clip.duration * app.fps);
+  const past = frames.filter((f) => f > last);
+  frames = frames.filter((f) => f <= last);
+  if (!frames.length) throw new Error(`"${clip.name}" ends at frame ${last}: no frames to key.`);
   const misses = [];
   app.edit(
-    'AI: support hand IK',
+    'Support hand',
     (d) => {
       for (const f of frames) {
         const t = Math.min(d.duration, Math.max(0, f / app.fps));
@@ -203,7 +220,7 @@ export async function keySupportHand(clip, frames, { propView, prop = null, side
     },
     { clipId: clip.id }
   );
-  return { keyed_frames: frames, prop: held.p.name, out_of_reach: misses };
+  return { keyed_frames: frames, past_the_end: past.length ? past : undefined, layer: clip.layers[li].name, prop: held.p.name, out_of_reach: misses };
 }
 
 /**

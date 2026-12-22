@@ -6,7 +6,7 @@ import { app } from '../app/state.js';
 import { BUILTIN_PROPS } from '../io/propshapes.js';
 import { SOCKETS } from '../io/sockets.js';
 import { api } from '../io/api.js';
-import { attachProp, updateProp, removeProp, defaultPlacement, resolveSocket } from '../app/props.js';
+import { attachProp, updateProp, removeProp, moveProp, previewProp, commitPreview, defaultPlacement } from '../app/props.js';
 import { addWeaponSockets } from '../app/session.js';
 import { heldProp } from '../app/weaponik.js';
 import { weaponKind, weaponActions, makeWeaponClip, holdInClip } from '../app/weaponanim.js';
@@ -57,6 +57,7 @@ export class WeaponTool {
 
   close() {
     if (!this.active) return;
+    if (this.dragging) this.onGizmo('end');
     this.setHandle(null);
     this.active = false;
     window.removeEventListener('keydown', this.onKey, true);
@@ -112,12 +113,7 @@ export class WeaponTool {
 
   moveTo(p, socket) {
     try {
-      const s = resolveSocket(socket);
-      const place = defaultPlacement(s);
-      // Another weapon already there goes away (one per hand).
-      const others = (app.project.props || []).filter((x) => x.id !== p.id && x.socket === s);
-      for (const o of others) removeProp(o.id);
-      updateProp(p.id, { socket: s, pos: place.pos, rot: place.rot });
+      moveProp(p.id, socket); // another weapon already there goes away (one per hand)
     } catch (e) {
       toast(e.message, 'err');
     }
@@ -181,12 +177,14 @@ export class WeaponTool {
         s = new THREE.Vector3();
       L.decompose(pos, q, s);
       const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-      p.pos = pos.toArray().map((v) => Math.round(v * 10000) / 10000);
-      p.rot = [e.x, e.y, e.z].map((r) => Math.round((r / DEG) * 10) / 10);
+      previewProp(p.id, {
+        pos: pos.toArray().map((v) => Math.round(v * 10000) / 10000),
+        rot: [e.x, e.y, e.z].map((r) => Math.round((r / DEG) * 10) / 10),
+      });
     } else if (type === 'end') {
       this.dragging = false;
       this.vp.orbit.enabled = true;
-      updateProp(p.id, { pos: p.pos, rot: p.rot }); // saves the project
+      commitPreview(p.id); // one undo step for the whole drag
     }
   }
 
@@ -273,10 +271,10 @@ export class WeaponTool {
         step: 0.05,
         value: p.scale ?? 1,
         oninput: (e) => {
-          p.scale = +e.target.value;
-          sizeTxt.textContent = `${p.scale.toFixed(2)}×`;
+          previewProp(p.id, { scale: +e.target.value });
+          sizeTxt.textContent = `${(+e.target.value).toFixed(2)}×`;
         },
-        onchange: (e) => updateProp(p.id, { scale: +e.target.value }),
+        onchange: () => commitPreview(p.id),
       });
       const sizeTxt = h('span', { class: 'muted wt-num' }, `${(p.scale ?? 1).toFixed(2)}×`);
       const handleBtn = (mode, label, title) => h('button', { class: `small${this.mode === mode ? ' on' : ''}`, title, onclick: () => (this.setHandle(this.mode === mode ? null : mode), this.render()) }, label);

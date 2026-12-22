@@ -102,11 +102,43 @@ export function updateProp(ref, changes) {
   if (changes.scale != null) next.scale = +changes.scale;
   if (changes.visible != null) next.visible = !!changes.visible;
   if (changes.name) next.name = String(changes.name);
+  if (JSON.stringify(next) === JSON.stringify(p)) return p;
   app.setProps(
     list().map((x) => (x.id === p.id ? next : x)),
     'Edit prop'
   );
   return next;
+}
+
+/** Move a prop to another socket, at its usual place there. Whatever was in that socket goes away. */
+export function moveProp(ref, socket) {
+  const p = findProp(ref);
+  if (!p) throw new Error(`Prop "${ref}" not found`);
+  const s = resolveSocket(socket);
+  const next = { ...p, socket: s, ...defaultPlacement(s) };
+  app.setProps(
+    list()
+      .filter((x) => x.id === p.id || x.socket !== s)
+      .map((x) => (x.id === p.id ? next : x)),
+    'Move prop'
+  );
+  return next;
+}
+
+// While something is dragged the prop follows live; the whole drag becomes one undo step at the end.
+let drag = null;
+export function previewProp(id, changes) {
+  const base = drag && drag.live === app.project.props ? drag.base : app.project.props;
+  app.project.props = list().map((p) => (p.id === id ? { ...p, ...changes } : p));
+  drag = { base, live: app.project.props };
+}
+export function commitPreview(id) {
+  const d = drag;
+  drag = null;
+  if (!d || d.live !== app.project.props) return; // undone or replaced meanwhile
+  const p = findProp(id);
+  app.project.props = d.base;
+  if (p) updateProp(id, { pos: p.pos, rot: p.rot, scale: p.scale });
 }
 
 export function removeProp(ref) {

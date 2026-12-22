@@ -97,6 +97,38 @@ export function keyBone(clip, li, bone, t, target, rest, which = { rot: true, po
   return true;
 }
 
+/** A layer's index: by name or id, else the active one if this clip has it, else the first. Throws when there is no such layer. */
+export function findLayer(clip, ref = null, activeId = null) {
+  if (ref != null && ref !== '') {
+    const want = String(ref).trim().toLowerCase();
+    let li = clip.layers.findIndex((l) => l.id === ref || l.name === ref);
+    if (li < 0) li = clip.layers.findIndex((l) => l.name.toLowerCase() === want);
+    if (li < 0) throw new Error(`"${clip.name}" has no layer "${ref}". Its layers: ${layerNames(clip)}.`);
+    return li;
+  }
+  return Math.max(0, clip.layers.findIndex((l) => l.id === activeId));
+}
+const layerNames = (clip) => clip.layers.map((l) => `"${l.name}"`).join(', ');
+
+/** findLayer for writing keys: also throws when keys on that layer would have no effect. */
+export function pickLayer(clip, ref = null, activeId = null) {
+  const li = findLayer(clip, ref, activeId);
+  const L = clip.layers[li];
+  if (L.mute || (L.mode !== 'base' && Math.abs(L.weight) < 1e-3)) throw new Error(`Layer "${L.name}" is ${L.mute ? 'muted' : 'at weight 0'}, so keys on it would not show. Turn it on or choose another layer: ${layerNames(clip)}.`);
+  return li;
+}
+
+/** Why a key for `bone` on layer `li` would not be seen, or null. masked = the layer can't move this bone at all. */
+export function keyHidden(clip, li, bone) {
+  const L = clip.layers[li];
+  if (!inMask(L, bone)) return { masked: true, reason: `layer "${L.name}" does not include this bone` };
+  for (let k = clip.layers.length - 1; k > li; k--) {
+    const U = clip.layers[k];
+    if (!U.mute && U.mode === 'override' && U.weight > 0.999 && inMask(U, bone) && U.tracks[bone]?.rot?.times.length) return { masked: false, reason: `covered by layer "${U.name}" above it` };
+  }
+  return null;
+}
+
 /** Read a bone's current local transform as a key target. */
 export function boneTarget(bone) {
   return { p: bone.position.clone(), q: bone.quaternion.clone(), s: bone.scale.clone() };
