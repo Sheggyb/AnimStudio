@@ -1,4 +1,5 @@
 // Task dialogs: export, retarget, import, combine clips, timing, settings, help, welcome.
+import { disposeModel } from '../io/dispose.js';
 import * as THREE from 'three';
 import { app } from './state.js';
 import { api } from '../io/api.js';
@@ -186,16 +187,6 @@ async function loadSourceModel(url, name) {
   } finally {
     b.close();
   }
-}
-
-function disposeModel(m) {
-  m.root.traverse((o) => {
-    o.geometry?.dispose();
-    (Array.isArray(o.material) ? o.material : [o.material]).forEach((mat) => {
-      mat?.map?.dispose();
-      mat?.dispose();
-    });
-  });
 }
 
 export async function retargetDialog(preloaded = null) {

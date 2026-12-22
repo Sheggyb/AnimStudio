@@ -47,6 +47,7 @@ function loadSettings() {
 class Emitter {
   constructor() {
     this._handlers = new Map();
+    this.onAny = null; // called for every event (the viewport redraws)
   }
   on(type, fn) {
     if (!this._handlers.has(type)) this._handlers.set(type, new Set());
@@ -54,6 +55,7 @@ class Emitter {
     return () => this._handlers.get(type)?.delete(fn);
   }
   emit(type, data) {
+    this.onAny?.(type);
     const hs = this._handlers.get(type);
     if (hs)
       for (const fn of [...hs]) {

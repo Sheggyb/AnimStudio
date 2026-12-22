@@ -4,6 +4,14 @@ Newest first. "Press F5" after an update means the browser tab must reload to ru
 
 ---
 
+## 1.5.2 — 2026-12-22 — lighter on your graphics card
+
+Press F5.
+
+- **The viewport only redraws when something changes.** An idle character used to be redrawn at your screen's full rate; now it's once a second. Playback, dragging and the camera are as smooth as before.
+- **Switching characters frees the old one's graphics memory**, and so does fitting a skeleton again. It used to pile up until you reloaded the page.
+- The message about copying a pose first names the right shortcut (Ctrl+C).
+
 ## 1.5.1 — 2026-12-22 — weapons, undo and AI fixes
 
 Press F5 (restart your AI app for the updated tool descriptions).

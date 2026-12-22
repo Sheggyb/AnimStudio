@@ -11,11 +11,16 @@ import { jointPath } from '../core/analysis.js';
 import { boneKeyTimes } from '../core/clip.js';
 import { afterManualPose, hooks, keyBones } from '../app/actions.js';
 import { showWeightColors, hideWeightColors } from '../io/weightcolors.js';
+import { disposeResources, disposeTree, modelResources } from '../io/dispose.js';
 import { h } from './dom.js';
 
 const V3 = THREE.Vector3;
 const _v = new V3();
 const _q = new THREE.Quaternion();
+
+const AWAKE = 700; // ms the viewport keeps drawing after the last change…
+const FRAMES = 20; // …and at least this many pictures, for slow or throttled displays
+const IDLE = 1000; // ms between pictures when nothing happens (a safety net: nothing stays out of date)
 
 export class Viewport {
   constructor(el) {
@@ -29,12 +34,16 @@ export class Viewport {
     this.onion = [];
     this.compare = null;
     this.trailKey = '';
+    this.awakeUntil = 0;
+    this.framesLeft = FRAMES;
+    this.lastDraw = -Infinity;
     this.frameHooks = []; // run before every render (e.g. props following their sockets)
     this.initRenderer();
     this.initScene();
     this.initGizmo();
     this.initPicking();
     this.bindApp();
+    this.bindWake();
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
     this.timer = new THREE.Timer();
@@ -193,14 +202,48 @@ export class Viewport {
     app.on('rigNames', () => {});
   }
 
+  /**
+   * The picture is only redrawn while something is going on: any app event, input or camera
+   * movement keeps it drawing for a moment. An idle character costs almost nothing.
+   */
+  wake(ms = AWAKE) {
+    this.awakeUntil = Math.max(this.awakeUntil, performance.now() + ms);
+    this.framesLeft = FRAMES;
+  }
+
+  bindWake() {
+    const wake = () => this.wake();
+    app.onAny = wake;
+    this.orbit.addEventListener('change', wake); // includes the camera gliding to a stop
+    this.gizmo.addEventListener('change', wake);
+    for (const ev of ['pointerdown', 'pointerup', 'click', 'wheel', 'keydown', 'keyup', 'input', 'change', 'drop']) window.addEventListener(ev, wake, { capture: true, passive: true });
+    window.addEventListener('pointermove', (e) => (e.buttons || this.el.contains(e.target)) && this.wake(), { capture: true, passive: true });
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+  }
+
+  /** Does the picture need drawing now? */
+  awake(now) {
+    const moving = app.playing || (this.preview && this.previewPlaying !== false) || this.dragging || this.builder || this.needsEval || this.ghostsDirty;
+    if (moving) this.wake();
+    if (this.framesLeft > 0) this.framesLeft--;
+    return now < this.awakeUntil || this.framesLeft > 0 || now - this.lastDraw >= IDLE;
+  }
+
   // ------------------------------------------------------------------ model
   setModel(model) {
     this.gizmo.detach();
     if (this.model) {
       this.scene.remove(this.model.root);
       this.disposeGhosts();
+      disposeTree(this.overlay);
       this.overlay.clear();
     }
+    // Recorded when a character is shown: rebuilding a skeleton swaps meshes inside the same model,
+    // so afterwards the old ones can't be found any more.
+    const resources = model ? modelResources(model) : new Set();
+    disposeResources(this.resources || [], resources);
+    this.resources = resources;
     this.model = model;
     this.unkeyed.clear();
     this.updateWarn();
@@ -583,11 +626,15 @@ export class Viewport {
     return { root, bones, mat };
   }
 
+  /** Ghosts share the character's geometry, so only their own material and skeleton go. */
+  disposeGhost(g) {
+    this.scene.remove(g.root);
+    g.mat.dispose();
+    g.root.traverse((o) => o.skeleton?.dispose());
+  }
+
   disposeGhosts() {
-    for (const g of [...this.onion, this.compare].filter(Boolean)) {
-      this.scene.remove(g.root);
-      g.mat.dispose();
-    }
+    for (const g of [...this.onion, this.compare].filter(Boolean)) this.disposeGhost(g);
     this.onion = [];
     this.compare = null;
   }
@@ -599,7 +646,7 @@ export class Viewport {
     const clip = app.clip;
     const nOnion = s.onion && clip ? s.onionBefore + s.onionAfter : 0;
     if (this.onion.length !== nOnion) {
-      this.onion.forEach((g) => (this.scene.remove(g.root), g.mat.dispose()));
+      this.onion.forEach((g) => this.disposeGhost(g));
       this.onion = [];
       for (let k = 0; k < nOnion; k++) {
         const before = k < s.onionBefore;
@@ -621,8 +668,7 @@ export class Viewport {
     const cmp = app.compareClipId ? app.clipById(app.compareClipId) : null;
     if (cmp && !this.compare) this.compare = this.makeGhost('#60a5fa', 0.28);
     if (!cmp && this.compare) {
-      this.scene.remove(this.compare.root);
-      this.compare.mat.dispose();
+      this.disposeGhost(this.compare);
       this.compare = null;
     }
     if (cmp) applyPose(cmp, Math.min(app.time, cmp.duration), this.model.rig, this.compare.bones);
@@ -839,6 +885,7 @@ export class Viewport {
 
   // ------------------------------------------------------------------ loop
   resize() {
+    this.wake();
     const w = this.el.clientWidth,
       hh = this.el.clientHeight;
     if (!w || !hh) return;
@@ -874,6 +921,7 @@ export class Viewport {
 
   /** Play a clip on the character without touching the app's clips (Move Maker preview). */
   setPreview(clip, { keepTime = true } = {}) {
+    this.wake();
     this.preview = clip || null;
     if (!keepTime || !this.previewTime) this.previewTime = 0;
     if (clip) {
@@ -889,11 +937,12 @@ export class Viewport {
   tick() {
     requestAnimationFrame(this.tick);
     this.timer.update();
-    this.frame(Math.min(0.1, this.timer.getDelta()));
+    if (this.awake(performance.now())) this.frame(Math.min(0.1, this.timer.getDelta()));
   }
 
   /** Bring the pose, helpers and picture up to date (dt 0: without moving time on). */
   frame(dt = 0) {
+    this.lastDraw = performance.now();
     if (this.model && this.preview) {
       const c = this.preview;
       if (this.previewPlaying !== false && c.duration > 0) this.previewTime = (this.previewTime + dt * (app.settings.speed || 1)) % c.duration;

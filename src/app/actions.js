@@ -157,7 +157,7 @@ export function applyPoseData(bones, { mirror = false, only = null, blend = 1, l
 }
 
 export function pastePose({ mirror = false } = {}) {
-  if (!poseClipboard) return toast('Copy a pose first (Ctrl+Shift+C)', 'err');
+  if (!poseClipboard) return toast('Copy a pose first (Ctrl+C with no keys selected)', 'err');
   const only = app.sel.bones.size ? new Set(app.sel.bones) : null;
   applyPoseData(poseClipboard, { mirror, only, label: mirror ? 'Paste mirrored pose' : 'Paste pose' });
 }

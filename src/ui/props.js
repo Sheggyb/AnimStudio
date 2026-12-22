@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { app } from '../app/state.js';
 import { readGLTF } from '../io/loader.js';
 import { makeBuiltinProp } from '../io/propshapes.js';
+import { disposeTree } from '../io/dispose.js';
 import { toast } from './dom.js';
 
 const DEG = Math.PI / 180;
@@ -41,6 +42,7 @@ export class PropView {
       const p = props.find((x) => x.id === id);
       if (rebuild || !p || p.source !== e.source) {
         this.group.remove(e.obj);
+        disposeTree(e.obj);
         this.live.delete(id);
       }
     }
@@ -52,6 +54,7 @@ export class PropView {
       this.group.add(entry.obj);
       try {
         entry.obj.add(await loadPropObject(p.source, app.rig.height));
+        this.vp.wake();
       } catch (e) {
         console.warn(e);
         toast(`Could not load prop ${p.name}: ${e.message}`, 'err');
