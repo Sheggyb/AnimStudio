@@ -7,6 +7,7 @@ import { evalBone, applyRest } from '../core/evaluate.js';
 import { reduceChannel, rootMotion, bakeLayers } from '../core/ops.js';
 import { rootBone, extractRootMotion } from '../core/rootmotion.js';
 import { footReport } from '../core/contacts.js';
+import { hideWeightColors } from './weightcolors.js';
 
 const DEG = Math.PI / 180;
 
@@ -79,12 +80,20 @@ async function exportOnce(model, clips, opts) {
     }
   }
 
-  // Export from the rest pose with the original materials.
+  // Export from the rest pose with the original materials and colours. How the viewport shows the
+  // model (Weights view, mesh hidden) doesn't matter; only parts hidden in Mesh parts do.
   applyRest(rig);
   const swapped = model.parts.map((p) => {
     const cur = p.mesh.material;
     p.mesh.material = p.material;
-    return cur;
+    const visible = p.mesh.visible;
+    p.mesh.visible = !p.hidden;
+    const showWeights = hideWeightColors(p.mesh.geometry);
+    return () => {
+      p.mesh.material = cur;
+      p.mesh.visible = visible;
+      showWeights();
+    };
   });
   model.root.updateMatrixWorld(true);
 
@@ -106,7 +115,7 @@ async function exportOnce(model, clips, opts) {
     return await new GLTFExporter().parseAsync(exportRoot, { binary: true, trs: true, onlyVisible, animations: threeClips });
   } finally {
     exportRoot.position.y -= lift;
-    model.parts.forEach((p, i) => (p.mesh.material = swapped[i]));
+    swapped.forEach((restore) => restore());
   }
 }
 

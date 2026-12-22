@@ -4,6 +4,17 @@ Newest first. "Press F5" after an update means the browser tab must reload to ru
 
 ---
 
+## 1.4.1 — 2026-12-22 — your work is safer, and exports are clean
+
+Restart AnimStudio (`start.bat`) and press F5.
+
+- **Unsaved work is offered back when you open a project too**, in a dialog instead of a short message. It used to be offered only when you opened the character itself. The older autosave is copied aside first, so new edits can't overwrite it.
+- **Saving never silently replaces another project.** AnimStudio asks first and suggests a free name. The AI's `save_project` refuses unless `overwrite` is set.
+- **Autosave keeps trying after a failure**, and tells you when it isn't working.
+- **A dropped `.glb` is copied into `models/`**, so its project opens again later. A different character with the same name gets a new name.
+- **Revert to original** still works after saving and reopening a project.
+- **Exports ignore how the viewport looks:** the Weights view no longer adds its colours to the file, and *Show mesh* off no longer exports a file without a mesh. Parts hidden in *Mesh parts* still stay out.
+
 ## 1.4.0 — 2026-10-20 — a weapons panel that makes the animations
 
 Press F5 (restart your AI app for the new `weapon_animation` tool).

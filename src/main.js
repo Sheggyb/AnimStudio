@@ -279,7 +279,7 @@ register(
     id: 'clip.revert',
     label: 'Revert to original',
     category: 'Clip',
-    enabled: () => app.clip?.meta.original && app.originals.get(app.clip.meta.originalName) !== app.committedClip,
+    enabled: () => app.clip?.meta.original && app.originals.has(app.clip.meta.originalName) && app.originals.get(app.clip.meta.originalName) !== app.committedClip,
     run: () => {
       const c = app.committedClip;
       const orig = app.originals.get(c.meta.originalName);

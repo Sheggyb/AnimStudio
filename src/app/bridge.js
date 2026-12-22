@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { app } from './state.js';
 import { api } from '../io/api.js';
 import * as cmds from './commands.js';
-import { openModel, saveProject, autosaveNow, saveRiggedModel, addWeaponSockets, openProjectByName } from './session.js';
+import { openModel, saveProject, autosaveNow, saveRiggedModel, addWeaponSockets, openProjectByName, projectNames, newProjectName } from './session.js';
+import { safeName, replacesOther } from './saving.js';
 import { attachProp, updateProp, removeProp } from './props.js';
 import { BUILTIN_PROPS } from '../io/propshapes.js';
 import { SOCKETS } from '../io/sockets.js';
@@ -508,11 +509,13 @@ const H = {
     return H.status();
   },
 
-  async save_project({ name = null }) {
+  async save_project({ name = null, overwrite = false }) {
     need();
-    if (name) app.project.name = name;
-    if (!app.project.name) app.project.name = app.model.name.replace(/\.(glb|gltf)$/i, '') + ' project';
-    await saveProject();
+    const taken = await projectNames();
+    name = name ? safeName(String(name).replace(/\.animproj\.json$/i, '')) : app.project.name || newProjectName(taken);
+    if (!name) throw new Error('That name has no usable characters');
+    if (!overwrite && replacesOther(name, taken, app.project.name)) throw new Error(`A project called "${name}" already exists. Choose another name, or pass overwrite: true if the user wants it replaced.`);
+    await saveProject({ name });
     return { project: app.project.name };
   },
 

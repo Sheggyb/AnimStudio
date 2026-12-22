@@ -10,6 +10,7 @@ import { solveTwoBone, bendHintFor } from '../core/ik.js';
 import { jointPath } from '../core/analysis.js';
 import { boneKeyTimes } from '../core/clip.js';
 import { afterManualPose, hooks, keyBones } from '../app/actions.js';
+import { showWeightColors, hideWeightColors } from '../io/weightcolors.js';
 import { h } from './dom.js';
 
 const V3 = THREE.Vector3;
@@ -679,7 +680,10 @@ export class Viewport {
       if (weight) {
         this.computeWeights(p.mesh, this.model.rig.bones[i]);
         p.mesh.material = this.weightMat;
-      } else p.mesh.material = p.material;
+      } else {
+        hideWeightColors(p.mesh.geometry);
+        p.mesh.material = p.material;
+      }
     }
   }
 
@@ -690,11 +694,7 @@ export class Viewport {
     if (!si || !sw) return;
     const idx = mesh.skeleton.bones.indexOf(bone);
     const n = si.count;
-    let col = g.attributes.color;
-    if (!col || col.count !== n) {
-      col = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
-      g.setAttribute('color', col);
-    }
+    const col = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
     const c = new THREE.Color();
     for (let v = 0; v < n; v++) {
       let w = 0;
@@ -703,7 +703,7 @@ export class Viewport {
       else c.setHSL((1 - Math.min(1, w)) * 0.62, 0.9, 0.5);
       col.setXYZ(v, c.r, c.g, c.b);
     }
-    col.needsUpdate = true;
+    showWeightColors(g, col);
   }
 
   applyVisibility() {

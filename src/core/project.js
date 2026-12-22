@@ -38,7 +38,11 @@ export function deserializeProject(json, originals) {
     if (entry.ref) {
       clip = originals.get(entry.ref) || null;
       if (!clip) missing.push(entry.ref);
-    } else if (entry.data) clip = deserializeClip(entry.data);
+    } else if (entry.data) {
+      clip = deserializeClip(entry.data);
+      // An edited clip of the model stays tied to its original (Revert, Ghost, the EDIT badge).
+      clip.meta.original = clip.meta.source === 'original' && originals.has(clip.meta.originalName);
+    }
     if (!clip) continue;
     clips.push(clip);
     if (entry.checked === false) excluded.add(clip.id);

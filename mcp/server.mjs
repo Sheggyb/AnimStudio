@@ -168,7 +168,7 @@ const TOOLS = [
     { ...ADD, idempotentHint: true }
   ),
   tool('open_project', 'Open a project', 'Open a saved AnimStudio project (loads its model, clips and props). Unsaved work is autosaved first.', { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, EDIT),
-  tool('save_project', 'Save the project', 'Save the AnimStudio project.', { type: 'object', properties: { name: { type: 'string' } } }, { ...ADD, idempotentHint: true }),
+  tool('save_project', 'Save the project', 'Save the AnimStudio project. A name that belongs to another saved project is refused unless overwrite is true (only when the user wants it replaced).', { type: 'object', properties: { name: { type: 'string' }, overwrite: { type: 'boolean' } } }, { ...ADD, idempotentHint: true }),
   tool('add_sockets', 'Add weapon sockets', 'Add weapon socket bones (Weapon_R / Weapon_L in the palms, Weapon_Back holster) to the current humanoid and save the rigged model to AnimStudio/models. Skeletons built by build_skeleton already have them.', none, ADD),
   tool('save_rigged_model', 'Save the rigged model', 'Save the current character (mesh + skeleton + sockets, no clips) as <name>_rigged.glb in AnimStudio/models so the rig survives reloads; the session switches to that file and clips become project data.', none, { ...ADD, idempotentHint: true }),
   tool('list_props', 'List props', 'Weapon sockets, built-in props (rifle, bazooka, pistol, grenade), prop files in AnimStudio/props, and the props attached now with their offsets.', none, READ),

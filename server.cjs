@@ -274,15 +274,15 @@ async function api(req, res, url) {
     return json(res, { path: file, size: body.length });
   }
 
-  // Rigged characters (made by the skeleton builder) live in AnimStudio/models.
+  // Characters live in AnimStudio/models: dropped files (as they are) and rigged ones from the skeleton builder.
   if (p === '/api/model' && (req.method === 'PUT' || req.method === 'POST')) {
-    const name = cleanName(q.get('name'), ['.glb']);
-    if (!name) return json(res, { error: 'Only .glb files' }, 400);
+    const name = cleanName(q.get('name'), ['.glb', '.gltf']);
+    if (!name) return json(res, { error: 'Only .glb or .gltf files' }, 400);
     const body = await readBody(req);
     const file = path.join(MODEL_DIR, name);
     fs.writeFileSync(file + '.tmp', body);
     fs.renameSync(file + '.tmp', file);
-    console.log('Saved rigged model', file);
+    console.log('Saved model', file);
     return json(res, { path: file, url: `/models/${encodeURIComponent(name)}`, size: body.length });
   }
 

@@ -159,10 +159,8 @@ export async function exportDialog({ only = null } = {}) {
 
 async function deliver(blob, name) {
   try {
-    if (api.online) {
-      const r = await api.exportFile(name, blob);
-      return { name, path: r.path, size: blob.size };
-    }
+    const r = await api.exportFile(name, blob);
+    return { name, path: r.path, size: blob.size };
   } catch {}
   downloadBlob(blob, name);
   return { name, path: null, size: blob.size };

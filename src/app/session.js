@@ -7,7 +7,8 @@ import { makeClip, cloneClip } from '../core/clip.js';
 import { exportGLB } from '../io/exporter.js';
 import { addSockets } from '../io/sockets.js';
 import { hooks } from './actions.js';
-import { confirmDialog, promptDialog } from '../ui/dialog.js';
+import { safeName, freeName, replacesOther, worthRestoring, modelCopy } from './saving.js';
+import { confirmDialog, promptDialog, openModal } from '../ui/dialog.js';
 import { toast, h } from '../ui/dom.js';
 
 let busyEl = null;
@@ -38,6 +39,11 @@ export async function openModel(source, name, { project = null, skipConfirm = fa
     if (isFBX) gltf.animations = gltf.animations.filter((a) => a.tracks.length && a.duration > 0.1); // FBX "Take 001" / 1-frame stubs
     b.set('Analysing skeleton…');
     const model = buildModel(gltf, name, typeof source === 'string' ? source : null);
+    if (typeof source !== 'string' && /\.(glb|gltf)$/i.test(name)) {
+      b.set('Keeping a copy in AnimStudio/models…');
+      await keepModelCopy(model, source);
+      name = model.name;
+    }
     const clips = convertClips(model);
     const starter = !clips.length && !project;
     if (starter) {
@@ -60,7 +66,7 @@ export async function openModel(source, name, { project = null, skipConfirm = fa
       }
     }
     if (project) applyProject(project);
-    else checkAutosave();
+    checkAutosave(project);
     const rig = model.rig;
     if (model.synthetic)
       toast(`${name} has no skeleton. Parts can be animated as-is — or build a full body skeleton to make it walk.`, '', {
@@ -81,6 +87,20 @@ export async function openModel(source, name, { project = null, skipConfirm = fa
     return false;
   } finally {
     b.close();
+  }
+}
+
+/** A dropped file has no address: copy it to AnimStudio/models so projects and the autosave find it again. */
+async function keepModelCopy(model, buffer) {
+  try {
+    const { name, copy } = modelCopy(model.name, buffer.byteLength, await api.models());
+    if (copy) await api.saveModel(name, new Blob([buffer]));
+    model.name = name;
+    model.url = `/models/${encodeURIComponent(name)}`;
+    if (!copy) model.url = (await api.models()).find((m) => m.name === name)?.url || model.url;
+  } catch (e) {
+    console.warn(e);
+    toast(`Opened, but no copy could be kept in AnimStudio/models (${e.message}). To reopen a project of it, drop the file here first.`, 'err', { ms: 9000 });
   }
 }
 
@@ -107,7 +127,7 @@ export function applyProject(json) {
   app.project.props = r.props;
   if (r.settings.fps) app.set('fps', r.settings.fps);
   app.history.clear();
-  const first = app.clips.find((c) => !c.meta.original) || app.clips[0];
+  const first = app.clips.find((c) => !c.meta.original || app.originals.get(c.meta.originalName) !== c) || app.clips[0];
   app.clipId = first?.id || null;
   app.layerId = first?.layers[0].id || null;
   app.project.dirty = false;
@@ -116,14 +136,27 @@ export function applyProject(json) {
   app.emit('clip', {});
 }
 
-export async function saveProject({ as = false } = {}) {
+/** Names of the saved projects ([] when the server can't be reached). */
+export const projectNames = async () => (await api.projects().catch(() => [])).map((p) => p.name.replace(/\.animproj\.json$/i, ''));
+/** A project name for the open character that no saved project has yet. */
+export const newProjectName = (taken) => freeName(safeName(`${app.model.name.replace(/\.(glb|gltf)$/i, '')} project`), taken);
+
+/** Save the project. `name` saves under that name without asking (the caller checked it). */
+export async function saveProject({ as = false, name = null } = {}) {
   if (!app.model) return toast('Nothing to save yet', 'err');
-  let name = app.project.name;
-  if (!name || as) {
-    const base = app.model.name.replace(/\.(glb|gltf)$/i, '');
-    name = await promptDialog(as ? 'Save project as' : 'Save project', name || `${base} project`, { label: 'Project name', ok: 'Save' });
-    if (!name) return;
-    name = name.replace(/\.animproj\.json$/i, '');
+  name ||= as ? null : app.project.name;
+  if (!name) {
+    const taken = await projectNames();
+    let suggest = app.project.name || newProjectName(taken);
+    for (;;) {
+      const typed = await promptDialog(as ? 'Save project as' : 'Save project', suggest, { label: 'Project name', ok: 'Save' });
+      if (!typed) return;
+      name = safeName(typed.replace(/\.animproj\.json$/i, ''));
+      if (!name) continue;
+      if (!replacesOther(name, taken, app.project.name)) break;
+      if (await confirmDialog('Replace project?', `There is already a project called “${name}”. Replace it with this one?`, { ok: 'Replace', danger: true })) break;
+      suggest = freeName(name, taken);
+    }
   }
   const data = projectData();
   try {
@@ -157,8 +190,11 @@ export async function openProjectByName(name) {
 
 export async function openProjectJson(json, name = null) {
   if (app.model && app.model.name === json.model) {
+    const discarded = app.project.dirty;
     if (!(await confirmDiscard('load this project'))) return;
+    if (discarded) await autosaveNow();
     applyProject(json);
+    if (!discarded) checkAutosave(json);
   } else {
     const models = await api.models().catch(() => []);
     const m = models.find((x) => x.name === json.model);
@@ -174,13 +210,24 @@ export async function openProjectJson(json, name = null) {
 // Autosave
 // ---------------------------------------------------------------------------
 let lastAuto = 0;
+let autoFailed = false;
+let checking = null; // an older autosave is being set aside: don't write over it yet
 export async function autosaveNow() {
-  if (!app.model || !app.project.dirty || !api.online) return;
+  if (!app.model || !app.project.dirty) return;
+  await checking;
+  if (!app.model || !app.project.dirty) return;
+  lastAuto = Date.now(); // also after a failure: try again at the next interval
   try {
     await api.autosavePut(app.model.name, { ...projectData(), autosave: true, projectName: app.project.name });
-    lastAuto = Date.now();
+    if (autoFailed) toast('Autosave works again', 'ok');
+    autoFailed = false;
     app.setStatus(`Autosaved ${new Date().toLocaleTimeString()}`);
-  } catch {}
+  } catch (e) {
+    console.warn('Autosave', e);
+    app.setStatus('⚠ Autosave failed: your latest changes are only in this tab');
+    if (!autoFailed) toast('Autosave is not working: is the AnimStudio window (start.bat) still open? It keeps trying. Ctrl+S saves or downloads your project.', 'err', { ms: 12000 });
+    autoFailed = true;
+  }
 }
 
 export function startAutosave() {
@@ -195,26 +242,53 @@ export function startAutosave() {
   });
 }
 
-async function checkAutosave() {
+/**
+ * Offer work that was autosaved but never saved. `project` is the saved project just opened, if
+ * any. The autosave is copied aside first, so it survives new edits and a "Don't restore".
+ */
+async function checkAutosave(project = null) {
+  const model = app.model;
+  let data = null;
+  let kept = false;
+  checking = (async () => {
+    try {
+      const found = await api.autosaveGet(model.name);
+      if (!worthRestoring(found, model.name, project)) return;
+      data = found;
+      await api.autosavePut(`${model.name} (not restored)`, found);
+      kept = true;
+    } catch (e) {
+      console.warn('Autosave check', e);
+    }
+  })();
+  await checking;
+  if (!data || app.model !== model) return;
+  const n = data.clips.length;
+  const from = data.projectName ? ` of the project “${data.projectName}”` : '';
+  const ok = await openModal({
+    title: 'Unsaved work found',
+    body: h(
+      'div',
+      { class: 'col' },
+      h('p', {}, `AnimStudio kept unsaved work${from} from ${new Date(data.saved).toLocaleString()}: ${n} clip${n === 1 ? '' : 's'}${project ? ` (the saved project has ${project.clips?.length ?? 0})` : ''}.`),
+      h('p', { class: 'muted' }, `Restore it, then save the project to keep it.${kept ? ' If you don’t, a copy stays in projects/.autosave until the next time unsaved work is found.' : ''}`)
+    ),
+    buttons: [
+      { label: 'Don’t restore', value: false },
+      { label: 'Restore', primary: true, value: true },
+    ],
+  }).result;
+  if (!ok || app.model !== model) return;
   try {
-    const data = await api.autosaveGet(app.model.name);
-    if (!data || data.none || data.model !== app.model.name) return;
-    const edits = data.clips.filter((c) => c.data).length;
-    if (!edits && !(data.poses || []).length) return;
-    toast(`Unsaved work from ${new Date(data.saved).toLocaleString()} found (${edits} edited clips)`, '', {
-      ms: 15000,
-      action: {
-        label: 'Restore',
-        run: () => {
-          applyProject(data);
-          app.project.name = data.projectName || null;
-          app.project.dirty = true;
-          app.emit('project');
-          toast('Autosave restored', 'ok');
-        },
-      },
-    });
-  } catch {}
+    applyProject(data);
+  } catch (e) {
+    console.error(e);
+    return toast('Could not restore: ' + e.message, 'err');
+  }
+  app.project.name = data.projectName || null;
+  app.project.dirty = true;
+  app.emit('project');
+  toast('Unsaved work restored. Press Ctrl+S to keep it in the project.', 'ok', { ms: 6000 });
 }
 
 // ---------------------------------------------------------------------------

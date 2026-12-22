@@ -339,7 +339,7 @@ How to import the GLB:
 - **Unreal:** Import → glTF. For root motion, tick *Enable Root Motion* on the animation sequence.
 - **Blender:** File › Import › glTF.
 
-**Projects** (Ctrl+S) store your edited and new clips, layers, events, pose library, bone names, and export choices. Unedited original clips are referenced rather than copied, so project files stay small. Work is autosaved every 45 s and offered back when you reopen the model.
+**Projects** (Ctrl+S) store your edited and new clips, layers, events, pose library, bone names, and export choices. Unedited original clips are referenced rather than copied, so project files stay small. Work is autosaved every 45 s and offered back when you reopen the model or its project.
 
 ---
 

@@ -7,6 +7,8 @@ import { loadGlb } from './glb-node.js';
 import { generateMotion } from '../src/core/gait.js';
 import { bodyOffsetLocal } from '../src/core/anatomy.js';
 import { exportGLB, eventsSidecar, exportClipName } from '../src/io/exporter.js';
+import * as THREE from 'three';
+import { showWeightColors, hideWeightColors } from '../src/io/weightcolors.js';
 
 // Minimal browser bits GLTFExporter needs in Node.
 globalThis.FileReader ??= class {
@@ -71,4 +73,37 @@ export async function engineExportNamesAndRootMotion() {
   const w = side.clips[0];
   assert(w.editorName === 'Walk' && w.loop && w.inPlace && w.speed > 0.2 && w.speed < 3, `walk: in place at ${w.speed} m/s`);
   assert(exportClipName(walk) === 'Walk', 'no suffix unless asked');
+}
+
+/** The file holds the model as it is, however the viewport shows it (Weights view, mesh hidden). */
+export async function exportIgnoresHowTheViewportShowsIt() {
+  const { scene, mesh, rig } = tPoseCharacter();
+  const part = { mesh, material: mesh.material };
+  const model = { name: 'Box.glb', rig, root: scene, parts: [part] };
+  const attributes = async () => readGlb(await exportGLB(model, [])).json.meshes?.[0].primitives[0].attributes;
+  const n = mesh.geometry.attributes.position.count;
+  const colors = () => new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+
+  const weights = colors();
+  showWeightColors(mesh.geometry, weights);
+  mesh.visible = false; // View › Show mesh off
+  let a = await attributes();
+  assert(a, 'the mesh is exported');
+  assert(!('COLOR_0' in a), 'no weight colours in the file');
+  assert(mesh.visible === false && mesh.geometry.attributes.color === weights, 'the view is as it was');
+  hideWeightColors(mesh.geometry);
+  assert(!mesh.geometry.attributes.color, 'weight colours are gone after the view is off');
+
+  // A model with colours of its own keeps them.
+  const own = colors();
+  mesh.geometry.setAttribute('color', own);
+  showWeightColors(mesh.geometry, colors());
+  showWeightColors(mesh.geometry, colors()); // another bone picked
+  assert('COLOR_0' in (await attributes()), 'own colours are exported');
+  hideWeightColors(mesh.geometry);
+  assert(mesh.geometry.attributes.color === own, 'own colours are back');
+
+  // Parts hidden in Mesh parts stay out.
+  part.hidden = true;
+  assert(!(await attributes()), 'hidden parts are skipped');
 }

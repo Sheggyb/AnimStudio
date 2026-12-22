@@ -1,6 +1,7 @@
 // Skeleton builder: place joint markers on any mesh (or let Auto-find guess them), then build
 // a humanoid skeleton and automatic skin weights. Works on static models and re-rigs others.
 import * as THREE from 'three';
+import { hideWeightColors } from './weightcolors.js';
 
 /** Markers the user places. side: markers with L get an automatic R mirror. */
 export const MARKERS = [
@@ -397,6 +398,7 @@ export function buildSkeleton(gltf, markers, { facing = 1, rigidHead = true } = 
     const Mx = inv.clone().multiply(m.matrixWorld);
     const nM = new THREE.Matrix3().getNormalMatrix(Mx);
     const src = m.geometry;
+    hideWeightColors(src); // the Weights view's colours are not part of the model
     const geo = src.clone();
     for (const k of ['skinIndex', 'skinWeight']) geo.deleteAttribute(k);
     const pos = geo.attributes.position;
