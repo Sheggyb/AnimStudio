@@ -7,7 +7,7 @@ import { makeClip, cloneClip } from '../core/clip.js';
 import { exportGLB } from '../io/exporter.js';
 import { addSockets } from '../io/sockets.js';
 import { hooks } from './actions.js';
-import { safeName, freeName, replacesOther, worthRestoring, modelCopy } from './saving.js';
+import { safeName, freeName, replacesOther, worthRestoring, modelCopy, asideName } from './saving.js';
 import { confirmDialog, promptDialog, openModal } from '../ui/dialog.js';
 import { toast, h } from '../ui/dom.js';
 
@@ -244,19 +244,21 @@ export function startAutosave() {
 
 /**
  * Offer work that was autosaved but never saved. `project` is the saved project just opened, if
- * any. The autosave is copied aside first, so it survives new edits and a "Don't restore".
+ * any. The autosave is copied aside first, so it survives new edits and a "Don't restore", which is
+ * remembered: the same work is not offered again. Closing the dialog asks again next time.
  */
 async function checkAutosave(project = null) {
   const model = app.model;
   let data = null;
-  let kept = false;
+  let aside = null;
   checking = (async () => {
     try {
       const found = await api.autosaveGet(model.name);
       if (!worthRestoring(found, model.name, project)) return;
       data = found;
-      await api.autosavePut(`${model.name} (not restored)`, found);
-      kept = true;
+      const name = asideName(model.name, found.saved);
+      await api.autosavePut(name, found);
+      aside = name;
     } catch (e) {
       console.warn('Autosave check', e);
     }
@@ -265,20 +267,30 @@ async function checkAutosave(project = null) {
   if (!data || app.model !== model) return;
   const n = data.clips.length;
   const from = data.projectName ? ` of the project “${data.projectName}”` : '';
+  // Newer work of the very project that is open: restoring it can save it in one go.
+  const same = !!project && !!data.projectName && data.projectName === app.project.name;
   const ok = await openModal({
     title: 'Unsaved work found',
     body: h(
       'div',
       { class: 'col' },
       h('p', {}, `AnimStudio kept unsaved work${from} from ${new Date(data.saved).toLocaleString()}: ${n} clip${n === 1 ? '' : 's'}${project ? ` (the saved project has ${project.clips?.length ?? 0})` : ''}.`),
-      h('p', { class: 'muted' }, `Restore it, then save the project to keep it.${kept ? ' If you don’t, a copy stays in projects/.autosave until the next time unsaved work is found.' : ''}`)
+      h('p', { class: 'muted' }, `${same ? 'Restoring also saves it in the project.' : 'Restore it, then save the project to keep it.'}${aside ? ' If you choose “Don’t restore” you won’t be asked again; a copy stays in projects/.autosave.' : ''}`)
     ),
     buttons: [
       { label: 'Don’t restore', value: false },
-      { label: 'Restore', primary: true, value: true },
+      { label: same ? 'Restore and save' : 'Restore', primary: true, value: true },
     ],
   }).result;
-  if (!ok || app.model !== model) return;
+  if (app.model !== model) return;
+  if (!ok) {
+    // Forget it only when it was turned down, a copy exists, and nothing newer has been autosaved meanwhile.
+    if (ok === false && aside) {
+      const now = await api.autosaveGet(model.name).catch(() => null);
+      if (now?.saved === data.saved) await api.autosaveDelete(model.name).catch(() => {});
+    }
+    return;
+  }
   try {
     applyProject(data);
   } catch (e) {
@@ -288,7 +300,8 @@ async function checkAutosave(project = null) {
   app.project.name = data.projectName || null;
   app.project.dirty = true;
   app.emit('project');
-  toast('Unsaved work restored. Press Ctrl+S to keep it in the project.', 'ok', { ms: 6000 });
+  if (same) return saveProject({ name: data.projectName });
+  toast('Unsaved work restored. Save it to keep it.', 'ok', { ms: 15000, action: { label: 'Save now', run: () => saveProject() } });
 }
 
 // ---------------------------------------------------------------------------

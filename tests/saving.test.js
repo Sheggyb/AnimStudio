@@ -1,6 +1,6 @@
 // Saving without losing work: names, autosave restore, copies of dropped characters, Revert after reopening.
 import { assert } from './helpers.js';
-import { safeName, freeName, replacesOther, worthRestoring, modelCopy } from '../src/app/saving.js';
+import { safeName, freeName, replacesOther, worthRestoring, modelCopy, asideName } from '../src/app/saving.js';
 import { serializeProject, deserializeProject } from '../src/core/project.js';
 import { makeClip, cloneClip } from '../src/core/clip.js';
 
@@ -44,4 +44,11 @@ export function editedOriginalsKeepTheirOriginal() {
   assert(!deserializeProject(save([edited]), new Map()).clips[0].meta.original, 'no original in the model: a clip of its own');
   // Saved again: still stored as an edit, not as the untouched original.
   assert(save([e]).clips[0].data, 'edit is saved');
+}
+
+export function setAsideCopyHasOneNamePerAutosave() {
+  const a = asideName('Hero.glb', '2026-10-20T19:09:56.553Z');
+  assert(a === 'Hero.glb (not restored 2026-10-20 19-09-56)' && safeName(a) === a, `a name the server keeps as it is: ${a}`);
+  assert(asideName('Hero.glb', '2026-10-21T08:00:00.000Z') !== a, 'later work gets its own copy');
+  assert(/undated/.test(asideName('Hero.glb')), 'no date');
 }

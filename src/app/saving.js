@@ -32,6 +32,9 @@ export function worthRestoring(auto, modelName, project = null) {
   return (auto.clips || []).some(made) || (auto.poses || []).length > 0 || (auto.props || []).length > 0;
 }
 
+/** Where unsaved work is set aside when it is found: one copy per autosave, however often it is found. */
+export const asideName = (modelName, saved) => `${modelName} (not restored ${String(saved || '').slice(0, 19).replace('T', ' ').replace(/:/g, '-') || 'undated'})`;
+
 /**
  * Where a character opened from a dropped file is kept in AnimStudio/models, so projects and the
  * autosave can find it again: { name, copy } (copy = false: that very file is already there).

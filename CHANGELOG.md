@@ -4,6 +4,13 @@ Newest first. "Press F5" after an update means the browser tab must reload to ru
 
 ---
 
+## 1.5.3 — 2026-12-22 — "Unsaved work found" asks once
+
+Press F5.
+
+- **Restore and save:** when you open a project that has newer unsaved work, one click restores it and saves the project. Before, it kept asking until you also pressed Ctrl+S.
+- **Don't restore** is remembered. A copy of that work stays in `projects/.autosave`. Closing the question with ✕ or Esc asks again next time.
+
 ## 1.5.2 — 2026-12-22 — lighter on your graphics card
 
 Press F5.
